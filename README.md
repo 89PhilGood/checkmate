@@ -12,3 +12,6 @@ Serve these static files via GitHub Pages. Live data uses the separate CheckMate
 
 ## v0.3 camera-first
 Take or import a photograph of the package and shelf label. OCR runs on the device, extracts likely name, quantity (including multipacks), and possible shelf price, and starts a public product search. Photo OCR and name lookup are not visual-image search, and name/packaging matches are never silently accepted. Confirm the candidate before exact EAN pricing. Unknown brands, package sizes and unreadable images require another photo, barcode or manual search. No image or history leaves the device.
+
+## v0.4 difficult labels
+The on-device OCR pipeline uses higher-resolution images and bounded enhanced-crop and dark-label passes when the first pass is weak. The photo controls rotate or enlarge the label, without uploading the image. Alternative OCR strings are suggestions only; fuzzy name matching ranks candidates and the exact pack/EAN still needs confirmation. Unreadable text or unsupported camera formats have explicit fallback instructions.
