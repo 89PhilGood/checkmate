@@ -26,3 +26,6 @@ Pereplata supplies current daily supermarket catalog prices, not every online sh
 
 ## v0.7 separate product identity
 If the local price catalog cannot find a matching product, CheckMate selects a likely open product metadata catalog automatically: Open Food Facts by full name, or Open Beauty Facts, Open Products Facts and Open Pet Food Facts by brand. The user can change the catalog and query. These are international, incomplete product records (name, package size, barcode and source), not Ukrainian prices or availability. A user-confirmed metadata card does not automatically trigger another price request. Verified price lookups still use Pereplata; that source excludes alcohol and tobacco. No result is labeled as a source-coverage issue, not a claim that the product is unavailable everywhere.
+
+### 0.8 — interface languages
+UA / RU / EN selector; interface and help are localized, with language saved on the device. OCR and product lookup remain independent of UI language; product titles, store names and source data retain the original wording.
