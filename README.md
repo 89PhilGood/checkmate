@@ -1,2 +1,11 @@
-# checkmate
-CheckMate by PhilGood — mobile price comparison PWA for Ukraine
+# CheckMate by PhilGood
+A mobile-first PWA for checking products and comparing prices in Ukraine. Open the GitHub Pages HTTPS URL in Safari, use Share → Add to Home Screen, then permit the camera when scanning.
+
+- On-device barcode and OCR (ZXing and Tesseract.js; their licenses and language data are included).
+- Exact product lookup via Open Food Facts / Open Beauty Facts / Open Products Facts. Open Prices observations are separately dated history, not live offers.
+- Daily catalog prices from the documented [Pereplata API](https://pereplata.com.ua/ai/openapi.json), fetched on request through the CheckMate API adapter. Network coverage and promotions are shown with timestamps; actual in-store price, stock, and delivery may differ.
+- For a name search, choose and confirm an exact product/barcode before comparing. Manual online offers require a source and confirmation, and shipping may be entered manually. Analogues are separate.
+- Photos and OCR stay on the device, as does purchase history. Barcode/name and selected city are sent to the documented data services only to perform the query. No account, private data or secrets are contained in this repository.
+
+## Deployment
+Serve these static files via GitHub Pages. Live data uses the separate CheckMate Worker backend with an exact allowlisted CORS origin. In a local environment the portal will display a clear fallback if its API is unavailable; external source prices are never fabricated.
