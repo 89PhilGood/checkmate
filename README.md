@@ -9,3 +9,6 @@ A mobile-first PWA for checking products and comparing prices in Ukraine. Open t
 
 ## Deployment
 Serve these static files via GitHub Pages. Live data uses the separate CheckMate Worker backend with an exact allowlisted CORS origin. In a local environment the portal will display a clear fallback if its API is unavailable; external source prices are never fabricated.
+
+## v0.3 camera-first
+Take or import a photograph of the package and shelf label. OCR runs on the device, extracts likely name, quantity (including multipacks), and possible shelf price, and starts a public product search. Photo OCR and name lookup are not visual-image search, and name/packaging matches are never silently accepted. Confirm the candidate before exact EAN pricing. Unknown brands, package sizes and unreadable images require another photo, barcode or manual search. No image or history leaves the device.
