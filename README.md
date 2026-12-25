@@ -15,3 +15,6 @@ Take or import a photograph of the package and shelf label. OCR runs on the devi
 
 ## v0.4 difficult labels
 The on-device OCR pipeline uses higher-resolution images and bounded enhanced-crop and dark-label passes when the first pass is weak. The photo controls rotate or enlarge the label, without uploading the image. Alternative OCR strings are suggestions only; fuzzy name matching ranks candidates and the exact pack/EAN still needs confirmation. Unreadable text or unsupported camera formats have explicit fallback instructions.
+
+## v0.5 recognition cleanup
+OCR now ranks plausible product-name tokens separately from noisy fragments and standalone numbers. A distinctive short name is offered as its own query, while longer product variants and the unmodified OCR text remain available for review. A visible search field lets the user correct the query directly by the catalog results. Candidate confirmation and source/packaging checks are unchanged. iPhone standalone status-bar handling avoids drawing content under the top status area.
