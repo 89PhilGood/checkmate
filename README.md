@@ -18,3 +18,8 @@ The on-device OCR pipeline uses higher-resolution images and bounded enhanced-cr
 
 ## v0.5 recognition cleanup
 OCR now ranks plausible product-name tokens separately from noisy fragments and standalone numbers. A distinctive short name is offered as its own query, while longer product variants and the unmodified OCR text remain available for review. A visible search field lets the user correct the query directly by the catalog results. Candidate confirmation and source/packaging checks are unchanged. iPhone standalone status-bar handling avoids drawing content under the top status area.
+
+## v0.6 catalog coverage and exact identity
+The source sometimes provides a stable product page ID but no GTIN. Such candidates are retained and may be selected only after the user confirms the model and pack; the exact price query then uses the official product ID rather than an invented barcode. Name queries use bounded category and short-name variants, transliteration-aware brand comparison and pack/model ordering. Different sizes remain visually separate. A visible fallback provides search links and an optional Open Food Facts name-to-EAN identity lookup; its international records are not Ukrainian prices or confirmed availability.
+
+Pereplata supplies current daily supermarket catalog prices, not every online shop or product category. Its documentation explicitly excludes alcohol and tobacco. If a product is not covered, the application cannot provide automatic verified prices.

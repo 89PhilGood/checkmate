@@ -17,20 +17,22 @@ export function priceDateInfo(text, now=new Date()) {
  const isToday=Boolean(updated&&updated.toLocaleLowerCase("uk-UA").startsWith(today+" "));
  return {updated,city,isToday,retrievedAt:now.toISOString()};
 }
-export function parsePereplata(text,{code="",now=new Date()}={}) {
+export function parsePereplata(text,{code="",productId="",now=new Date()}={}) {
  const metadata=priceDateInfo(text,now);
  if(!text.includes("Джерело: Pereplata")||!metadata.updated)throw Error("Unrecognized source response");
  const chunks=text.split(/(?:^|\n)##\s+/).slice(1);
  const products=[];
  for(const chunk of chunks) {
   const [rawTitle,...lines]=chunk.split(/\r?\n/);
-  const title=clean(rawTitle);
-  const identity=lines.find(x=>x.startsWith("Бренд:"))||lines.find(x=>x.includes("штрихкод"));
-  const barcode=identity?.match(/штрихкод\s+(\d{8,14})\b/i)?.[1]||"";
-  if(!validGTIN(barcode)||code&&canonical(code)!==canonical(barcode))continue;
-  const brand=clean(identity?.match(/^Бренд:\s*(.*?);\s*штрихкод/i)?.[1]||"",80);
+  const title=clean(rawTitle).replace(/^\d+\.\s+/,"");
+  const identity=lines.find(x=>x.startsWith("Бренд:"))||lines.find(x=>x.includes("штрихкод"))||"";
+  const rawBarcode=identity.match(/штрихкод\s+(\d{8,14})\b/i)?.[1]||"";
+  const barcode=validGTIN(rawBarcode)?rawBarcode:"";
+  if(code&&(!barcode||canonical(code)!==canonical(barcode)))continue;
+  const brand=clean(identity.match(/^Бренд:\s*(.*?)(?:;\s*штрихкод|\.$|$)/i)?.[1]||"",80);
   const link=lines.find(x=>x.includes("Сторінка товару"))?.match(/https:\/\/pereplata\.com\.ua\/product\/\d+\b/)?.[0];
-  if(!title||!link)continue;
+  const id=link?.match(/\/(\d+)$/)?.[1]||"";
+  if(!title||!id||productId&&id!==String(productId))continue;
   const offers=[];
   for(const row of lines) {
    const m=row.match(/^\s*-\s+([^:]{1,80}):\s*([\d\s\u00a0\u202f]+(?:[.,]\d{1,2})?)\s*₴\s*(.*)$/u);
@@ -39,7 +41,7 @@ export function parsePereplata(text,{code="",now=new Date()}={}) {
    const note=clean(m[3].replace(/^\((.*)\)$/u,"$1"),220);
    offers.push({store:clean(m[1],80),price,note});
   }
-  if(offers.length)products.push({title,brand,barcode,link,offers:offers.sort((a,b)=>a.price-b.price)});
+  if(offers.length)products.push({title,brand,barcode,productId:id,link,offers:offers.sort((a,b)=>a.price-b.price)});
  }
  return {...metadata,products:products.slice(0,5),source:"Pereplata",sourceUrl:"https://pereplata.com.ua",currency:"UAH"};
 }

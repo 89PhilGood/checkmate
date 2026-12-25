@@ -21,21 +21,23 @@ export async function GET(request: Request) {
  if(origin&&origin!==PAGES_ORIGIN&&origin!==url.origin)return reply(request,{error:"origin_not_allowed"},403);
  const respond=(data:unknown,status=200)=>reply(request,data,status);
  const code=String(url.searchParams.get("code")||"").trim();
+ const productId=String(url.searchParams.get("id")||"").trim();
  const query=String(url.searchParams.get("q")||"").replace(/\s+/g," ").trim();
  const city=String(url.searchParams.get("city")||"kyiv");
- if(!CITIES.has(city)||code&&query||!code&&!query||code&&!validGTIN(code)||query&&(query.length<3||query.length>160||/[\u0000-\u001f\u007f]/.test(query)))return respond({error:"invalid_request"},400);
+ if(!CITIES.has(city)||[Boolean(code),Boolean(query),Boolean(productId)].filter(Boolean).length!==1||code&&!validGTIN(code)||productId&&!/^[1-9]\d{0,9}$/.test(productId)||query&&(query.length<3||query.length>160||/[\u0000-\u001f\u007f]/.test(query)))return respond({error:"invalid_request"},400);
  // Explicit, documented public read-only API. Only the caller's product identifier/name and city are sent.
  // The worker accepts no arbitrary destination, never forwards authentication headers/cookies and makes no bulk requests.
- const upstream=new URL("https://pereplata.com.ua/ai/"+(code?"ean/"+code:"price/"+encodeURIComponent(query)));
+ const upstream=new URL("https://pereplata.com.ua/ai/"+(code?"ean/"+code:productId?"product/"+productId:"price/"+encodeURIComponent(query)));
  if(city!=="all")upstream.searchParams.set("city",city);
  const controller=new AbortController();
  const timeout=setTimeout(()=>controller.abort(),15000);
  try {
-  const result=await fetch(upstream,{headers:{Accept:"text/plain","User-Agent":"CheckMate-by-PhilGood/0.2 (personal product lookup)"},signal:controller.signal,redirect:"error"});
+  const result=await fetch(upstream,{headers:{Accept:"text/plain","User-Agent":"CheckMate-by-PhilGood/0.6 (personal product lookup)"},signal:controller.signal,redirect:"error"});
   if(result.status===404)return respond({products:[],source:"Pereplata",sourceUrl:"https://pereplata.com.ua",notFound:true});
+  if(result.status===429)return respond({error:"upstream_rate_limit"},429);
   if(!result.ok)return respond({error:"upstream_unavailable"},502);
   const text=await result.text();
   if(text.length>60000)return respond({error:"unexpected_response"},502);
-  return respond(parsePereplata(text,{code,now:new Date()}));
+  return respond(parsePereplata(text,{code,productId,now:new Date()}));
  }catch(error){return respond({error:"upstream_unavailable"},502);}finally{clearTimeout(timeout);}
 }
