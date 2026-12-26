@@ -40,6 +40,7 @@ p.on('pageerror',e=>errors.push(e.message));p.on('dialog',d=>{dialogs++;return d
 await p.addInitScript(lang=>{if(!localStorage.getItem('checkmate.locale.v1'))localStorage.setItem('checkmate.locale.v1',lang);Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:()=>Promise.reject(new DOMException('denied','NotAllowedError'))}});window.BarcodeDetector=class{async detect(){return []}};window.Tesseract={async createWorker(){return {async setParameters(){},async recognize(){window.__recognitionStarted=true;await new Promise(r=>setTimeout(r,window.__cmOCRFixture?30:900));const sample=window.__cmOCRFixture?.shift();return {data:sample||{text:'OLD PHOTO PRODUCT 200 g',confidence:99}};},async terminate(){}}}};},lang);
 await p.route('**/*',async r=>{
 const u=new URL(r.request().url());
+if(u.protocol==='blob:'||u.protocol==='data:')return r.continue(); // Local preview bytes; not a provider request.
 if(u.pathname==='/api/live-prices'){priceCalls++;const requested=u.searchParams.get('code');if(pauseBasketOther&&requested===other)await new Promise(resolve=>releaseBasketOther=resolve);if(basketFail&&requested===other)return r.fulfill({status:503,body:'unavailable'});return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{products:requested===code?[wrong,basketConflict?{...exact,title:'Test Product 200 г'}:exact]:requested===other?[second]:[],isToday:true,updated:'26 грудня 2026',city:'Київ',source:'Pereplata',currency:'UAH'}});}
 if(r.request().url().startsWith(base))return r.continue();
 if(u.hostname==='prices.openfoodfacts.org')return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{items:[]}});
@@ -109,7 +110,7 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAYElEQVR4n
 let beforeOCR=priceCalls;
 await p.evaluate(()=>{window.__cmOCRFixture=[{text:'Года\n357 г',confidence:43},{text:'NGI Года\n357 г',confidence:37},{text:'3 ante aa i 3 aa i',confidence:30}];});
 await p.locator('#galleryFile').setInputFiles({name:'synthetic-noisy.png',mimeType:'image/png',buffer:png});
-await p.waitForFunction(()=>!document.getElementById('ocrReview').hidden&&!photoBusy);
+await p.waitForFunction(()=>!document.getElementById('ocrReview').hidden&&!photoBusy&&document.getElementById('previewImage').naturalWidth>0);
 assert.ok((await p.locator('#scanStatus').getAttribute('class')).includes('warn'));
 assert.equal(await p.locator('#productName').inputValue(),'');assert.equal(await p.locator('#quantity').inputValue(),'');assert.equal(await p.locator('#nameChoices button').count(),0);assert.equal(priceCalls,beforeOCR,'uncertain OCR cannot auto-query');
 // Retrying by tapping a label is a local, reversible crop, not a new upload.
