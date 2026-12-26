@@ -56,3 +56,5 @@ details>summary{cursor:pointer;font-size:14px;font-weight:700;color:#c4dccb;min-
 .basket-detail ul{padding-left:18px;margin:0}
 .basket-detail li{margin:5px 0}
 @media(max-width:430px){.basket-item{grid-template-columns:minmax(0,1fr)}.basket-qty{justify-content:flex-start}.basket-store-head .price-main{font-size:18px}.bottom-nav button{font-size:11px}.bottom-nav{padding-left:7px;padding-right:7px}}
+
+.basket-estimate{border-left:3px solid #a2c4b7;padding:8px 10px;background:#0b211a;margin:9px 0;line-height:1.5}

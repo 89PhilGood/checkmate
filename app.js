@@ -323,6 +323,7 @@ function basketIdentity(prod){
  if((!barcode&&!productId)||!title||!measure)return null;
  return {barcode,productId,title,pack:p.label,quantity:p.quantity,unit:p.unit};
 }
+function basketIdentityCompatible(a,b){return !(a.barcode&&b.barcode&&!sameCode(a.barcode,b.barcode))&&!(a.productId&&b.productId&&a.productId!==b.productId)&&basketPackMatch(a,b)&&a.title.normalize('NFKC').toLowerCase()===b.title.normalize('NFKC').toLowerCase();}
 function basketPackMatch(a,b){const x=mass(a.quantity,a.unit),y=mass(b.quantity,b.unit);return !!x&&!!y&&x.kind===y.kind&&Math.abs(x.base-y.base)<.00001;}
 function basketSnapshot(data,prod,city){
  const day=basketDay();if(!day||data.currency!=='UAH'||!data.updated||!data.isToday)return null;
@@ -359,11 +360,11 @@ function basketEligible(prod,data,samePack){
 }
 function addBasket(prod,data,samePack){
  const id=basketEligible(prod,data,samePack);if(!id)return false;
- const item=basket.items.find(x=>basketMatch(x,id));if(!item&&basket.items.length>=BASKET_LIMIT){basketMessage='В корзине не более 20 разных товаров.';basketMessageKind='warn';switchTab('basket');return false;}
+ const matching=basket.items.filter(x=>basketMatch(x,id)),item=matching[0];if(matching.length>1||(item&&!basketIdentityCompatible(item,id))){basketMessage='Товар в корзине имеет другую упаковку или идентификатор. Удалите старую позицию и проверьте товар заново.';basketMessageKind='warn';switchTab('basket');return false;}if(!item&&basket.items.length>=BASKET_LIMIT){basketMessage='В корзине не более 20 разных товаров.';basketMessageKind='warn';switchTab('basket');return false;}
  if(item&&item.count>=BASKET_QTY_LIMIT){basketMessage='Допустимо до 99 упаковок одного товара.';basketMessageKind='warn';switchTab('basket');return false;}
  abortBasket();if(!basket.items.length&&validBasketCity(data.requestedCity))basket.city=data.requestedCity;
  const snapshot=data.requestedCity===basket.city?basketSnapshot(data,prod,basket.city):null;
- if(item){item.count++;if(snapshot)item.snapshot=snapshot;}else basket.items.push({...id,count:1,snapshot});
+ if(item){item.count++;if(!item.barcode)item.barcode=id.barcode;if(!item.productId)item.productId=id.productId;if(snapshot)item.snapshot=snapshot;}else basket.items.push({...id,count:1,snapshot});
  basketMessage=data.requestedCity===basket.city?'Товар добавлен.':'Товар добавлен. Обновите цены для города корзины.';basketMessageKind='good';saveBasket();renderBasket();return true;
 }
 function basketTotals(items,city){
@@ -395,7 +396,7 @@ function renderBasket(){
  }
  const {rows,complete,dates}=basketTotals(items,basket.city);
  const status=$('basketStatus');uiText(status,basketMessage||(!items.length?'Добавьте продукты для сравнения.':!rows.length?'Нет актуальных цен. Обновите корзину.':!complete.length?'Нет сети с ценами на все товары. Показаны только частичные суммы.':dates.length>1?'Снимки каталога различаются. Суммы без рейтинга.':complete.length+' сетей с ценами на все товары.'));status.className='status '+(basketMessage?basketMessageKind:complete.length?'good':'neutral');
- if(complete.length>1&&dates.length===1&&complete[complete.length-1].cents>complete[0].cents){const summary=el('div','live-best');summary.append(el('div','','Разница между полной корзиной в самой дешёвой и самой дорогой сети'),el('strong','',money((complete[complete.length-1].cents-complete[0].cents)/100)));results.append(summary);}
+ if(complete.length>1&&dates.length===1&&complete[complete.length-1].cents>complete[0].cents){const summary=el('div','live-best');summary.append(el('div','','Расчётная разница полных корзин по каталогу'),el('strong','',money((complete[complete.length-1].cents-complete[0].cents)/100)));results.append(summary);}
  for(const row of rows){
   const best=row.complete&&complete.length>1&&dates.length===1&&row.cents===complete[0].cents;
   const card=el('article','basket-store'+(best?' best':''));card.dataset.complete=String(row.complete);card.dataset.cents=String(row.cents);
@@ -420,7 +421,7 @@ async function refreshBasket(){
    const params=new URLSearchParams({city,...(item.barcode?{code:item.barcode}:{id:item.productId})});const data=await fetchJson(liveEndpoint+'?'+params.toString(),c.signal);if(c.signal.aborted)break;
    const rows=Array.isArray(data.products)?data.products:[],prod=rows.find(p=>item.barcode?sameCode(p.barcode,item.barcode):String(p.productId)===item.productId),id=prod&&basketIdentity(prod);
    // A changed source identity or package is not the same basket item; do not substitute.
-   if(id&&basketPackMatch(item,id)&&id.title.normalize('NFKC').toLowerCase()===item.title.normalize('NFKC').toLowerCase())item.snapshot=basketSnapshot(data,prod,city);
+   if(id&&basketIdentityCompatible(item,id))item.snapshot=basketSnapshot(data,prod,city);
    if(!item.snapshot||!item.snapshot.offers.length)failed++;
   }catch(e){if(c.signal.aborted)break;failed++;if(String(e.message||'').includes('429')){limited=true;break;}}
   if(!c.signal.aborted){saveBasket();renderBasket();}

@@ -17,16 +17,16 @@ const langs={uk:['Пропозиція стосується','Підтверди
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port+'/';let count=0;try{for(const [engine,type] of [['chromium',chromium],['webkit',webkit]]){
 const browser=await type.launch({headless:true});try{
 for(const [name,width,height,ua,lang] of profiles){
-const c=await browser.newContext({viewport:{width,height},...(ua?{userAgent:ua}:{}),isMobile:!!ua,hasTouch:!!ua,deviceScaleFactor:1,serviceWorkers:'block',reducedMotion:'reduce'}),p=await c.newPage(),errors=[];let priceCalls=0,basketFail=false;
+const c=await browser.newContext({viewport:{width,height},...(ua?{userAgent:ua}:{}),isMobile:!!ua,hasTouch:!!ua,deviceScaleFactor:1,serviceWorkers:'block',reducedMotion:'reduce'}),p=await c.newPage(),errors=[];let priceCalls=0,basketFail=false,basketConflict=false;
 try{
 p.on('pageerror',e=>errors.push(e.message));p.on('dialog',d=>d.accept());
 await p.addInitScript(lang=>{if(!localStorage.getItem('checkmate.locale.v1'))localStorage.setItem('checkmate.locale.v1',lang);Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:()=>Promise.reject(new DOMException('denied','NotAllowedError'))}});window.BarcodeDetector=class{async detect(){return []}};window.Tesseract={async createWorker(){return {async setParameters(){},async recognize(){window.__recognitionStarted=true;await new Promise(r=>setTimeout(r,900));return {data:{text:'OLD PHOTO PRODUCT 200 g',confidence:99}};},async terminate(){}}}};},lang);
 await p.route('**/*',async r=>{
 const u=new URL(r.request().url());
-if(u.pathname==='/api/live-prices'){priceCalls++;const requested=u.searchParams.get('code');if(basketFail&&requested===other)return r.fulfill({status:503,body:'unavailable'});return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{products:requested===code?[wrong,exact]:requested===other?[second]:[],isToday:true,updated:'26 грудня 2026',city:'Київ',source:'Pereplata',currency:'UAH'}});}
+if(u.pathname==='/api/live-prices'){priceCalls++;const requested=u.searchParams.get('code');if(basketFail&&requested===other)return r.fulfill({status:503,body:'unavailable'});return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{products:requested===code?[wrong,basketConflict?{...exact,title:'Test Product 200 г'}:exact]:requested===other?[second]:[],isToday:true,updated:'26 грудня 2026',city:'Київ',source:'Pereplata',currency:'UAH'}});}
 if(r.request().url().startsWith(base))return r.continue();
 if(u.hostname==='prices.openfoodfacts.org')return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{items:[]}});
-if(u.hostname==='world.openfoodfacts.org'&&u.pathname.includes('/product/'))return r.fulfill({headers:{'access-control-allow-origin':'*'},json:u.pathname.endsWith(code)?{status:1,product:facts}:{status:0}});
+if(u.hostname==='world.openfoodfacts.org'&&u.pathname.includes('/product/'))return r.fulfill({headers:{'access-control-allow-origin':'*'},json:u.pathname.endsWith(code)?{status:1,product:basketConflict?{...facts,quantity:'200 г',product_quantity:200}:facts}:{status:0}});
 return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{hits:[],products:[]}});
 });
 await p.goto(base,{waitUntil:'load'});
@@ -104,10 +104,15 @@ await p.locator('#resetScan').click();
 await p.locator('#barcode').fill(code);await p.locator('#barcodeForm button').click();await p.locator('#liveResults .basket-add').waitFor();
 await p.locator('#liveResults .basket-add').click();await p.locator('#liveResults .basket-add').click();
 await p.waitForFunction(()=>document.getElementById('productName').value==='Test Product'&&!document.getElementById('productDetails').open);await p.locator('#productDetails summary').click();await p.locator('#productName').fill('Edited wrong product');assert.equal(await p.locator('#liveResults .basket-add').count(),0,'edited product cannot be added');
+
+basketConflict=true;await p.locator('#resetScan').click();await p.locator('#barcode').fill(code);await p.locator('#barcodeForm button').click();await p.locator('#liveResults .basket-add').waitFor();await p.locator('#liveResults .basket-add').click();
+await p.locator('#basketPage').waitFor();assert.equal(await p.locator('#basketItems .basket-item').count(),1);assert.equal(await p.locator('#basketItems output').first().textContent(),'2','different pack with same EAN/catalog ID must not merge');
+assert.ok((await p.locator('#basketStatus').getAttribute('class')).includes('warn'));basketConflict=false;
 await p.locator('#resetScan').click();await p.locator('#barcode').fill(other);await p.locator('#barcodeForm button').click();
 await p.locator('#liveResults .basket-add').waitFor();await p.locator('#liveResults .basket-add').click();await p.locator('[data-tab=basket]').click();
 await p.locator('#basketItems .basket-item').first().waitFor();
 assert.equal(await p.locator('#basketItems .basket-item').count(),2);
+assert.equal(await p.evaluate(()=>basketIdentityCompatible({title:'Test Product 100 г',barcode:'3017620422003',productId:'123',quantity:100,unit:'g'},{title:'Test Product 100 г',barcode:'4006381333931',productId:'123',quantity:100,unit:'g'})),false,'different EAN cannot merge under same catalogue ID');
 assert.equal(await p.locator('#basketItems output').first().textContent(),'2','duplicate increments quantity only');
 const completeRows=p.locator('#basketStores .basket-store[data-complete="true"]'),partialRows=p.locator('#basketStores .basket-store[data-complete="false"]');
 assert.equal(await completeRows.count(),2);assert.equal(await completeRows.first().getAttribute('data-cents'),'7900');assert.equal(await completeRows.nth(1).getAttribute('data-cents'),'8000');assert.equal(await completeRows.first().locator('strong').first().textContent(),'Fixture 2');assert.equal(await partialRows.count(),22);
