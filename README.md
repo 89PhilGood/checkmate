@@ -29,3 +29,6 @@ If the local price catalog cannot find a matching product, CheckMate selects a l
 
 ### 0.8 — interface languages
 UA / RU / EN selector; interface and help are localized, with language saved on the device. OCR and product lookup remain independent of UI language; product titles, store names and source data retain the original wording.
+
+### 0.9 — safe comparison and interrupted recognition
+Manual offers are bound to the checked product identity and pack; old or edited cards cannot contribute to a verified savings calculation unless the user checks the source again. Changing a barcode, search or history entry cancels obsolete recognition and price requests. Catalog price savings are excluded if the confirmed product name/brand was edited.

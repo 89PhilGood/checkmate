@@ -1,0 +1,62 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{chromium,webkit}=require('playwright');
+const root=process.cwd(),base='https://89philgood.github.io/checkmate/',out=path.join(root,'audit-screenshots');fs.mkdirSync(out,{recursive:true});
+const phone='Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+const ipad='Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
+const profiles=[['se',375,667,phone,'ru'],['14',390,844,phone,'uk'],['17max',440,956,phone,'en'],['14-landscape',844,390,phone,'en'],['ipad',1024,768,ipad,'uk'],['desktop',1366,768,undefined,'ru']];
+const code='3017620422003',other='4006381333931';
+const exact={title:'Test Product 100 г',brand:'Test',barcode:code,productId:'123',link:'https://pereplata.com.ua/product/123',offers:Array.from({length:23},(_,i)=>({store:'Fixture '+(i+1),price:30+i,note:''}))};
+const wrong={...exact,title:'Another Product 200 г',barcode:other,productId:'124',offers:[{store:'Wrong fixture',price:1}]};
+const facts={code,product_name:'Test Product',brands:'Test',quantity:'100 г',product_quantity:100,product_quantity_unit:'g',product_type:'food'};
+const langs={uk:['Пропозиція стосується','Підтвердити для цього товару'],ru:['Предложение относится','Подтвердить для этого товара'],en:['Offer belongs','Confirm for this product']};
+(async()=>{let count=0;for(const [engine,type] of [['chromium',chromium],['webkit',webkit]]){
+const browser=await type.launch({headless:true});try{
+for(const [name,width,height,ua,lang] of profiles){
+const c=await browser.newContext({viewport:{width,height},...(ua?{userAgent:ua}:{}),isMobile:!!ua,hasTouch:!!ua,deviceScaleFactor:1,serviceWorkers:'block',reducedMotion:'reduce'}),p=await c.newPage(),errors=[];let priceCalls=0;
+try{
+p.on('pageerror',e=>errors.push(e.message));p.on('dialog',d=>d.accept());
+await p.addInitScript(lang=>{localStorage.setItem('checkmate.locale.v1',lang);Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:()=>Promise.reject(new DOMException('denied','NotAllowedError'))}});window.BarcodeDetector=class{async detect(){return []}};window.Tesseract={async createWorker(){return {async setParameters(){},async recognize(){window.__recognitionStarted=true;await new Promise(r=>setTimeout(r,900));return {data:{text:'OLD PHOTO PRODUCT 200 g',confidence:99}};},async terminate(){}}}};},lang);
+await p.route('**/*',async r=>{
+const u=new URL(r.request().url());
+if(u.hostname==='89philgood.github.io'){const f=path.resolve(root,u.pathname.replace(/^\/checkmate\//,'')||'index.html');if(!f.startsWith(root+path.sep)||!fs.existsSync(f)||!fs.statSync(f).isFile())return r.fulfill({status:404});return r.fulfill({status:200,body:fs.readFileSync(f),contentType:({'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.json':'application/json','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml'})[path.extname(f)]||'application/octet-stream'});}
+if(u.pathname==='/api/live-prices'){priceCalls++;const requested=u.searchParams.get('code');return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{products:requested===code?[wrong,exact]:requested===other?[wrong]:[],isToday:true,updated:'26 грудня 2026',city:'Київ',source:'Pereplata'}});}
+if(u.hostname==='prices.openfoodfacts.org')return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{items:[]}});
+if(u.hostname==='world.openfoodfacts.org'&&u.pathname.includes('/product/'))return r.fulfill({headers:{'access-control-allow-origin':'*'},json:u.pathname.endsWith(code)?{status:1,product:facts}:{status:0}});
+return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{hits:[],products:[]}});
+});
+await p.goto(base,{waitUntil:'load'});
+await p.locator('#startCamera').click();await p.waitForFunction(()=>document.getElementById('scanStatus').className.includes('warn'));
+assert.equal(await p.locator('#liveScanner').isHidden(),true);
+await p.locator('#barcode').fill('3017620422004');await p.locator('#barcodeForm button').click();assert.equal(priceCalls,0);
+await p.locator('#barcode').fill(code);await p.locator('#barcodeForm button').click();
+await p.locator('#liveResults .live-offer').first().waitFor();assert.equal(await p.locator('#liveResults .live-offer').count(),23);
+assert.equal(await p.locator('#liveResults').getByText('Wrong fixture',{exact:false}).count(),0);
+await p.waitForFunction(()=>document.getElementById('productName').value==='Test Product'&&!document.getElementById('productDetails').open);await p.locator('#productDetails summary').click();await p.locator('#productName').waitFor();
+assert.equal(await p.locator('#productName').inputValue(),'Test Product');await p.locator('#shelfPrice').fill('70');
+await p.locator('.more-results summary').click();await p.locator('#offerStore').fill('Verified fixture');await p.locator('#offerPrice').fill('45');await p.locator('#offerDelivery').fill('0');await p.locator('#offerUrl').fill('https://example.com/test-product');await p.locator('#offerConfirmed').check();await p.locator('#offerForm button[type=submit]').click();
+assert.notEqual((await p.locator('#bestPrice').textContent()).trim(),'—');await p.locator('#productName').fill('Different product, same size');
+assert.equal((await p.locator('#bestPrice').textContent()).trim(),'—');assert.ok((await p.locator('#exactOffers').textContent()).includes(langs[lang][0]));
+assert.ok(!(await p.locator('#liveResults .live-best').textContent()).match(/\d+\.\d+%/),'catalog savings not computed after name change');
+await p.locator('#productName').fill('Test Product');assert.notEqual((await p.locator('#bestPrice').textContent()).trim(),'—');
+await p.locator('#saveScan').click();await p.locator('[data-tab=history]').click();assert.equal(await p.locator('#historyList .history-item').count(),1);
+await p.locator('#historyList .history-item button').first().click();assert.equal(await p.locator('#productName').inputValue(),'Test Product');
+await p.locator('#appLang').selectOption(lang==='en'?'uk':'en');assert.equal(await p.locator('html').getAttribute('lang'),lang==='en'?'uk':'en');
+await p.reload({waitUntil:'load'});assert.equal(await p.locator('#appLang').inputValue(),lang==='en'?'uk':'en');
+await p.locator('#resetScan').click();
+const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAYElEQVR4nO3PQQ0AIBDAMMC/50MEj4ZkVbDtmVk/OzrgVQNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgPaBXKqA31N0fbGAAAAAElFTkSuQmCC','base64');
+await p.locator('#galleryFile').setInputFiles({name:'synthetic.png',mimeType:'image/png',buffer:png});
+await p.locator('#imagePreview').waitFor();
+await p.waitForFunction(()=>window.__recognitionStarted===true,{},{timeout:10000});
+await p.locator('[data-tab=history]').click();await p.locator('#historyList .history-item button').first().click();await p.waitForTimeout(1400);
+assert.equal(await p.locator('#productName').inputValue(),'Test Product','old OCR must not overwrite history');
+assert.equal(await p.locator('#imagePreview').isHidden(),true);
+const geom=await p.evaluate(()=>({width:window.innerWidth,scroll:document.documentElement.scrollWidth,nav:document.querySelector('.bottom-nav').getBoundingClientRect().toJSON()}));
+assert.ok(geom.scroll<=geom.width+2,JSON.stringify({name,geom}));assert.ok(geom.nav.left>=-1&&geom.nav.right<=width+1);
+if(name==='14'||name==='14-landscape')await p.screenshot({path:path.join(out,name+'-'+engine+'.png')});
+await p.locator('[data-tab=info]').click();assert.ok(await p.locator('#infoPage').isVisible());await p.locator('#newScan').click();assert.ok(await p.locator('#scanPage').isVisible());
+assert.deepEqual(errors,[]);count++;console.log('PASS',engine,name,lang,'barcode, 23 fixture offers, identity, history, OCR cancellation, camera denial, language, layout');
+}finally{await c.close();}
+}
+}finally{await browser.close();}
+}
+console.log('PASS profiles',count);
+})().catch(e=>{console.error(e);process.exitCode=1});

@@ -1,5 +1,5 @@
-const VERSION='checkmate-v08';
-const SHELL=['./','./checkmate.html','./style.css?v=8','./i18n.js?v=8','./app.js?v=8','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png','./vendor/zxing.min.js'];
+const VERSION='checkmate-v09';
+const SHELL=['./','./checkmate.html','./style.css?v=9','./i18n.js?v=9','./app.js?v=9','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png','./vendor/zxing.min.js'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(VERSION).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith('checkmate-')&&x!==VERSION).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==self.location.origin||u.pathname.includes('/api/live-prices'))return;if(e.request.mode==='navigate'){e.respondWith(fetch(e.request).catch(()=>caches.match('./checkmate.html')));return;}e.respondWith(caches.match(e.request).then(hit=>hit||fetch(e.request).then(r=>{if(r.ok&&u.pathname.includes('/vendor/')){const copy=r.clone();caches.open(VERSION).then(c=>c.put(e.request,copy));}return r;})));});

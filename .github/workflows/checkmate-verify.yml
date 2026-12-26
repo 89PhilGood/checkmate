@@ -1,0 +1,37 @@
+name: CheckMate pre-release interaction verification
+on:
+  push:
+    branches: [main, audit-staging]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Source, syntax and price parser
+        run: |
+          node --check app.js
+          node --check i18n.js
+          node --check sw.js
+          node tests/source-guard.mjs
+      - name: Install browser tests
+        run: |
+          npm install --no-save --no-package-lock playwright@1.56.1
+          npx playwright install --with-deps chromium webkit
+      - name: Mobile and desktop workflow regression
+        run: node tests/browser-audit.cjs
+      - name: UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkmate-audit-screenshots
+          path: audit-screenshots
+          if-no-files-found: ignore
