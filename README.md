@@ -32,3 +32,6 @@ UA / RU / EN selector; interface and help are localized, with language saved on 
 
 ### 0.9 — safe comparison and interrupted recognition
 Manual offers are bound to the checked product identity and pack; old or edited cards cannot contribute to a verified savings calculation unless the user checks the source again. Changing a barcode, search or history entry cancels obsolete recognition and price requests. Catalog price savings are excluded if the confirmed product name/brand was edited.
+
+### 0.12 — Smart basket
+Add an exact, unedited, confirmed catalogue pack from the price results. The basket counts packs, retains product identity and city locally, and compares each chain’s sum only using current-day exact catalogue prices. Different-city and old snapshots are excluded; failed refreshes invalidate older snapshots. Incomplete totals are shown separately with missing products and cannot rank as the best complete basket. Amounts exclude delivery; promotion terms, stock and checkout prices remain unconfirmed. Refresh deliberately requests each product identifier and city through the existing Pereplata adapter. No photo or account is required; the basket can be cleared independently from scan history.

@@ -125,7 +125,7 @@ async function refreshLive(raw=val('barcode'),forceName=false,queryOverride=null
  if(!code&&!id&&!rows.some(p=>strongCandidate(p,wanted,query))){for(const q of photoQueryOptions(query).slice(1,3)){params.set('q',q);try{const next=await fetchJson(liveEndpoint+'?'+params.toString(),sig);if(sig.aborted)return;if(Array.isArray(next.products)&&next.products.length){if(!rows.length)data=next;for(const item of next.products)if(!rows.some(x=>sameProduct(x,item)))rows.push(item);}if(rows.some(p=>strongCandidate(p,wanted,query)))break;}catch(e){if(sig.aborted)return;if(String(e.message||e).includes('429')){rateLimited=true;break;}}}}
  if(sig.aborted)return;
  const matches=code?rows.filter(x=>sameCode(x.barcode,code)):id?rows.filter(x=>String(x.productId)===id):rows.slice().sort((a,b)=>packRank(b,wanted)-packRank(a,wanted)||titleScore(b.title,query)-titleScore(a.title,query)).slice(0,8);
- liveData={...data,products:matches,exact:!!(code||id),requestedCode:code,requestedId:id,requestedQuery:query};
+ liveData={...data,products:matches,exact:!!(code||id),requestedCode:code,requestedId:id,requestedQuery:query,requestedCity:params.get('city')};
  if(!matches.length){if(!code&&!id)uiText($('queryHint'), 'Уточните название. Если остался один читаемый бренд, попробуйте его или штрихкод.');liveStatus=code||id?'В источнике нет проверенных цен для этого товара. Это не означает, что товара нет.':'Нет совпадения в подключённом источнике цен. Попробуем отдельный справочник товара.';liveKind='warn';}
  else {if(!code&&!id)uiText($('queryHint'), 'Запрос: '+query+' · название предварительное, подтвердите товар.');liveStatus=id?(data.isToday?'Товар подтверждён по ID каталога. Цены обновлены сегодня.':'Товар подтверждён по ID каталога. Проверьте дату.'):code?(data.isToday?'Совпадение EAN, цены каталога обновлены сегодня.':'Совпадение EAN, проверьте дату обновления каталога.'):'Возможные совпадения по названию; подтвердите свою упаковку, чтобы сравнить цены.';liveKind=(code||id)&&data.isToday?'good':'neutral';if(rateLimited)liveStatus+=' Дополнительный поиск ограничен источником; попробуйте позже.';
  if(code&&!state.product&&sameCode(val('barcode'),code)){const product=matches[0];const pack=sourcePack(product.title);setProduct({code,product_name:product.title,brands:product.brand,quantity:pack?.label||'',product_quantity:pack?.quantity,product_quantity_unit:pack?.unit,product_type:'product'},product.link);state.lookupStatus='Точный товар найден по EAN в Pereplata. Сверьте фасовку.';state.lookupKind='good';setStatus('lookupStatus',state.lookupStatus,state.lookupKind);renderLinks();saveDraft();}}
@@ -160,7 +160,7 @@ function renderLive(){
  if(liveData.isToday&&samePack&&confirmedProductUnedited()&&shelf!==null&&shelf>0){details+=' · '+(delta>0?'дешевле полки на '+money(delta)+' ('+(delta/shelf*100).toFixed(1)+'%)':delta<0?'полка дешевле на '+money(-delta)+' ('+(-delta/shelf*100).toFixed(1)+'%)':'равна цене полки')+'.';}
  bestBox.append(el('div','',details));if(shelf===null){const b=el('button','button small','Указать цену на полке');b.type='button';b.onclick=()=>{$('shelfPrice').scrollIntoView({block:'center',behavior:'smooth'});$('shelfPrice').focus({preventScroll:true});};bestBox.append(b);}card.append(bestBox);
  for(const [i,offer] of offers.entries()){const row=el('div','live-offer'),copy=el('div');copy.append(el('strong','',String(i+1).padStart(2,'0')+' · '+offer.store,true));if(i===0)copy.append(el('span','best-tag','Лучшая цена'));if(offer.note)copy.append(el('small','',offer.note,true));const amount=el('div','price-main',money(offer.price));const unit=p?unitPrice(offer.price,p.quantity,p.unit):null;if(unit)amount.append(el('small','',money(unit.v)+' / '+unit.label));row.append(copy,amount);card.append(row);}
- card.append(sourceLink('Источник и график цен товара',prod.link,'inline-link'));box.append(card);
+ const eligible=basketEligible(prod,liveData,samePack);if(eligible){const data=liveData,existing=basket.items.find(x=>basketMatch(x,eligible)),add=el('button','button lime basket-add',existing?'В корзине: '+existing.count+' уп. · добавить ещё':'Добавить в корзину');add.type='button';add.onclick=()=>{if(data!==liveData)return;if(addBasket(prod,data,samePack)){const current=basket.items.find(x=>basketMatch(x,eligible));uiText(add,'В корзине: '+current.count+' уп. · добавить ещё');}};card.append(add);}card.append(sourceLink('Источник и график цен товара',prod.link,'inline-link'));box.append(card);
  }
 }
 
@@ -311,7 +311,131 @@ async function recognizePhoto(file,retry=false){if(!file)return;if(!retry){activ
  }catch(e){if(token===photoToken)setStatus('scanStatus',code?'Штрихкод прочитан. OCR временно недоступен — введите цену вручную.':'OCR временно недоступен. Используйте штрихкод или введите название и цену.','warn');}finally{if(worker)await worker.terminate().catch(()=>{});if(activeWorker===worker)activeWorker=null;}
  }catch(e){if(token===photoToken)setStatus('scanStatus','Не удалось открыть формат фото на этом устройстве. В iPhone: Настройки → Камера → Форматы → Наиболее совместимый (JPEG), либо сделайте снимок камерой приложения.','warn');}finally{if(token===photoToken){photoBusy=false;$('rotatePhoto').disabled=false;$('zoomPhoto').disabled=false;}}
 }
-function switchTab(tab){if(!['scan','history','info'].includes(tab))tab='scan';stopCamera();for(const t of ['scan','history','info'])$(t+'Page').hidden=t!==tab;document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab));if(tab==='history')renderHistory();if(location.hash!=='#'+tab)history.replaceState(null,'','#'+tab);window.scrollTo({top:0,behavior:'instant'});}
+
+/* Smart basket. Local identities + same-city, current-day catalogue snapshots only. */
+const BASKET='checkmate.basket.v1',BASKET_LIMIT=20,BASKET_QTY_LIMIT=99;
+function validBasketCity(city){return Array.from($('basketCity').options).some(o=>o.value===city);}
+function basketDay(){try{const p=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Kyiv',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());return ['year','month','day'].map(k=>p.find(x=>x.type===k)?.value).join('-');}catch{return '';}}
+function basketKey(item){return item.barcode?'ean:'+String(item.barcode).replace(/^0+/,''):'id:'+item.productId;}
+function basketMatch(a,b){return !!(a.productId&&b.productId&&a.productId===b.productId)||sameCode(a.barcode,b.barcode);}
+function basketIdentity(prod){
+ const barcode=normalizeBarcode(prod.barcode)||'',productId=/^[1-9]\d{0,9}$/.test(String(prod.productId||''))?String(prod.productId):'',title=String(prod.title||'').trim().slice(0,240),p=sourcePack(title),measure=mass(p?.quantity,p?.unit);
+ if((!barcode&&!productId)||!title||!measure)return null;
+ return {barcode,productId,title,pack:p.label,quantity:p.quantity,unit:p.unit};
+}
+function basketPackMatch(a,b){const x=mass(a.quantity,a.unit),y=mass(b.quantity,b.unit);return !!x&&!!y&&x.kind===y.kind&&Math.abs(x.base-y.base)<.00001;}
+function basketSnapshot(data,prod,city){
+ const day=basketDay();if(!day||data.currency!=='UAH'||!data.updated||!data.isToday)return null;
+ const map=new Map(),conflict=new Set();
+ for(const o of Array.isArray(prod.offers)?prod.offers:[]){
+  if(typeof o.store!=='string'||typeof o.price!=='number'||!Number.isFinite(o.price)||o.price<=0||o.price>10000000)continue;
+  const name=o.store.trim().slice(0,80),key=name.normalize('NFKC').toLowerCase().replace(/\s+/g,' '),cents=Math.round(o.price*100);
+  if(!key||Math.abs(cents-o.price*100)>0.001)continue;
+  if(map.has(key)&&map.get(key).cents!==cents){conflict.add(key);continue;}
+  const note=String(o.note||'').slice(0,240);
+  if(map.has(key)){const previous=map.get(key);previous.note=Array.from(new Set([previous.note,note].filter(Boolean))).join(' · ').slice(0,240);}
+  else map.set(key,{key,store:name,cents,note});
+ }
+ return {day,city,updated:String(data.updated).slice(0,120),offers:Array.from(map.values()).filter(o=>!conflict.has(o.key))};
+}
+function basketFresh(snapshot,city){return !!snapshot&&!!basketDay()&&snapshot.day===basketDay()&&snapshot.city===city&&typeof snapshot.updated==='string'&&!!snapshot.updated&&Array.isArray(snapshot.offers);}
+function loadBasket(){
+ const saved=readStorage(BASKET,null),city=validBasketCity(saved?.city)?saved.city:'kyiv',items=[];
+ for(const item of Array.isArray(saved?.items)?saved.items.slice(0,BASKET_LIMIT):[]){
+  const id=basketIdentity(item);if(!id||!Number.isInteger(item.count)||item.count<1||item.count>BASKET_QTY_LIMIT||items.some(x=>basketMatch(x,id)))continue;
+  const snapshot=basketFresh(item.snapshot,city)?{...item.snapshot,offers:item.snapshot.offers.filter(o=>typeof o.key==='string'&&typeof o.store==='string'&&Number.isSafeInteger(o.cents)&&o.cents>0&&o.cents<=1e9)}:null;
+  items.push({...id,count:item.count,snapshot});
+ }
+ return {city,items};
+}
+let basket=loadBasket(),basketController=null,basketMessage='',basketMessageKind='neutral',lastBasketDay=basketDay();
+function saveBasket(){if(!writeStorage(BASKET,basket)){basketMessage='Не удалось сохранить корзину: локальная память недоступна.';basketMessageKind='warn';return false;}return true;}
+function abortBasket(){if(basketController)basketController.abort();basketController=null;}
+function basketEligible(prod,data,samePack){
+ const id=basketIdentity(prod);if(!id||!data.exact||!samePack||!state.product||state.identityOnly||state.metadataExcluded||!confirmedProductUnedited()||val('packLabel')!==String(state.product.pack||''))return null;
+ if(data.requestedId){if(id.productId!==data.requestedId||state.catalogId!==id.productId)return null;}
+ else if(!id.barcode||!sameCode(data.requestedCode,id.barcode)||!sameCode(state.code,id.barcode)||!sameCode(normalizeBarcode(val('barcode')),id.barcode))return null;
+ return id;
+}
+function addBasket(prod,data,samePack){
+ const id=basketEligible(prod,data,samePack);if(!id)return false;
+ const item=basket.items.find(x=>basketMatch(x,id));if(!item&&basket.items.length>=BASKET_LIMIT){basketMessage='В корзине не более 20 разных товаров.';basketMessageKind='warn';switchTab('basket');return false;}
+ if(item&&item.count>=BASKET_QTY_LIMIT){basketMessage='Допустимо до 99 упаковок одного товара.';basketMessageKind='warn';switchTab('basket');return false;}
+ abortBasket();if(!basket.items.length&&validBasketCity(data.requestedCity))basket.city=data.requestedCity;
+ const snapshot=data.requestedCity===basket.city?basketSnapshot(data,prod,basket.city):null;
+ if(item){item.count++;if(snapshot)item.snapshot=snapshot;}else basket.items.push({...id,count:1,snapshot});
+ basketMessage=data.requestedCity===basket.city?'Товар добавлен.':'Товар добавлен. Обновите цены для города корзины.';basketMessageKind='good';saveBasket();renderBasket();return true;
+}
+function basketTotals(items,city){
+ const stores=new Map(),dates=new Set();for(const item of items){
+  const snapshot=item.snapshot;if(!basketFresh(snapshot,city))continue;dates.add(snapshot.updated);
+  for(const offer of snapshot.offers){if(!Number.isSafeInteger(offer.cents)||offer.cents<=0)continue;
+   if(!stores.has(offer.key))stores.set(offer.key,{store:offer.store,lines:new Map(),cents:0});
+   const row=stores.get(offer.key),key=basketKey(item);if(row.lines.has(key))continue;
+   row.lines.set(key,offer);row.cents+=offer.cents*item.count;
+  }
+ }
+ const rows=Array.from(stores.values());for(const row of rows){row.complete=row.lines.size===items.length;row.missing=items.filter(i=>!row.lines.has(basketKey(i)));}
+ rows.sort((a,b)=>Number(b.complete)-Number(a.complete)||(a.complete&&b.complete&&dates.size===1?a.cents-b.cents:b.lines.size-a.lines.size)||a.store.localeCompare(b.store));
+ const complete=rows.filter(r=>r.complete);return {rows,complete,dates:Array.from(dates)};
+}
+function renderBasket(){
+ const items=basket.items,list=$('basketItems'),results=$('basketStores');list.replaceChildren();results.replaceChildren();
+ $('basketCity').value=basket.city;$('clearBasket').disabled=!items.length;$('refreshBasket').disabled=!items.length||!!basketController;
+ uiText($('basketCount'),items.length+' видов · '+items.reduce((s,x)=>s+x.count,0)+' уп.');
+ if(!items.length)list.append(el('p','status neutral','Корзина пуста. Добавьте товар из точных результатов каталога.'));
+ for(const item of items){
+  const row=el('article','basket-item'),copy=el('div');copy.append(el('strong','',item.title,true));copy.append(el('small','',item.pack||'—',true));
+  copy.append(el('small','',basketFresh(item.snapshot,basket.city)?'Данные обновлены: '+item.snapshot.updated+' (Киев).':'Нет актуальных цен. Обновите корзину.'));
+  const qty=el('div','basket-qty'),minus=el('button','button small','−'),plus=el('button','button small','+'),num=el('output','',String(item.count),true),remove=el('button','button small basket-delete','Удалить');
+  minus.type=plus.type=remove.type='button';uiAttr(minus,'aria-label','Уменьшить количество');uiAttr(plus,'aria-label','Увеличить количество');minus.disabled=item.count<=1;plus.disabled=item.count>=BASKET_QTY_LIMIT;
+  function mutate(delta){abortBasket();item.count+=delta;basketMessage='';saveBasket();renderBasket();renderLive();}
+  minus.onclick=()=>mutate(-1);plus.onclick=()=>mutate(1);remove.onclick=()=>{abortBasket();basket.items=basket.items.filter(x=>x!==item);basketMessage='';saveBasket();renderBasket();renderLive();};
+  qty.append(minus,num,plus,remove);row.append(copy,qty);list.append(row);
+ }
+ const {rows,complete,dates}=basketTotals(items,basket.city);
+ const status=$('basketStatus');uiText(status,basketMessage||(!items.length?'Добавьте продукты для сравнения.':!rows.length?'Нет актуальных цен. Обновите корзину.':!complete.length?'Нет сети с ценами на все товары. Показаны только частичные суммы.':dates.length>1?'Снимки каталога различаются. Суммы без рейтинга.':complete.length+' сетей с ценами на все товары.'));status.className='status '+(basketMessage?basketMessageKind:complete.length?'good':'neutral');
+ if(complete.length>1&&dates.length===1&&complete[complete.length-1].cents>complete[0].cents){const summary=el('div','live-best');summary.append(el('div','','Разница между полной корзиной в самой дешёвой и самой дорогой сети'),el('strong','',money((complete[complete.length-1].cents-complete[0].cents)/100)));results.append(summary);}
+ for(const row of rows){
+  const best=row.complete&&complete.length>1&&dates.length===1&&row.cents===complete[0].cents;
+  const card=el('article','basket-store'+(best?' best':''));card.dataset.complete=String(row.complete);card.dataset.cents=String(row.cents);
+  const head=el('div','basket-store-head'),copy=el('div');copy.append(el('strong','',row.store,true));copy.append(el('small','',row.complete?(best?'Лучшая полная корзина':'Полная корзина'):'Частичная сумма · '+row.lines.size+' из '+items.length+' товаров'));
+  head.append(copy,el('strong','price-main',money(row.cents/100)));card.append(head);
+  if(row.missing.length){const missing=el('p','subnote','Нет актуальных цен:');missing.append(document.createTextNode(' '+row.missing.map(x=>x.title).join('; ')));card.append(missing);}
+  const detail=el('details','basket-detail'),label=el('summary','','Цены и условия по товарам'),ul=el('ul');
+  for(const item of items){const o=row.lines.get(basketKey(item));if(!o)continue;const li=el('li','',item.title+' × '+item.count+' — '+money(o.cents*item.count/100),true);if(o.note)li.append(el('small','',o.note,true));li.append(el('small','','Данные обновлены: '+item.snapshot.updated+' (Киев).'));ul.append(li);}
+  detail.append(label,ul);card.append(detail);results.append(card);
+ }
+}
+async function refreshBasket(){
+ if(!basket.items.length||basketController)return;
+ const c=new AbortController(),city=basket.city;basketController=c;basketMessage='Обновляем цены корзины…';basketMessageKind='neutral';renderBasket();
+ const queued=basket.items.slice();let failed=0,limited=false;
+ // Explicit refresh invalidates prior results: a failed request cannot leave a silently reused price.
+ for(const item of queued)item.snapshot=null;
+ saveBasket();renderBasket();
+ for(const item of queued){
+  if(c.signal.aborted)break;
+  try{
+   const params=new URLSearchParams({city,...(item.barcode?{code:item.barcode}:{id:item.productId})});const data=await fetchJson(liveEndpoint+'?'+params.toString(),c.signal);if(c.signal.aborted)break;
+   const rows=Array.isArray(data.products)?data.products:[],prod=rows.find(p=>item.barcode?sameCode(p.barcode,item.barcode):String(p.productId)===item.productId),id=prod&&basketIdentity(prod);
+   // A changed source identity or package is not the same basket item; do not substitute.
+   if(id&&basketPackMatch(item,id)&&id.title.normalize('NFKC').toLowerCase()===item.title.normalize('NFKC').toLowerCase())item.snapshot=basketSnapshot(data,prod,city);
+   if(!item.snapshot||!item.snapshot.offers.length)failed++;
+  }catch(e){if(c.signal.aborted)break;failed++;if(String(e.message||'').includes('429')){limited=true;break;}}
+  if(!c.signal.aborted){saveBasket();renderBasket();}
+ }
+ if(c.signal.aborted||basketController!==c)return;
+ basketController=null;basketMessage=limited?'Источник ограничил запросы. Повторите позже.':failed?'Некоторые цены недоступны. Частичные суммы не участвуют в выборе лучшей корзины.':'Цены корзины обновлены.';basketMessageKind=limited||failed?'warn':'good';saveBasket();renderBasket();
+}
+$('basketScan').onclick=()=>switchTab('scan');
+$('clearBasket').onclick=()=>{if(!basket.items.length||!confirm(tr('Удалить все товары из корзины?')))return;abortBasket();basket.items=[];basketMessage='';saveBasket();renderBasket();renderLive();};
+$('basketCity').onchange=()=>{abortBasket();basket.city=val('basketCity');for(const item of basket.items)item.snapshot=null;basketMessage='Город выбран. Обновите цены корзины.';basketMessageKind='neutral';saveBasket();renderBasket();};
+$('refreshBasket').onclick=refreshBasket;
+function checkBasketDay(){const day=basketDay();if(day!==lastBasketDay){lastBasketDay=day;basketMessage='';if(!$('basketPage').hidden)renderBasket();}}
+document.addEventListener('visibilitychange',checkBasketDay);setInterval(checkBasketDay,60000);
+
+function switchTab(tab){if(!['scan','basket','history','info'].includes(tab))tab='scan';stopCamera();for(const t of ['scan','basket','history','info'])$(t+'Page').hidden=t!==tab;document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab));if(tab==='history')renderHistory();if(tab==='basket'){renderBasket();}else if(tab==='scan'){renderLive();}if(location.hash!=='#'+tab)history.replaceState(null,'','#'+tab);window.scrollTo({top:0,behavior:'instant'});}
 function renderHistory(){const items=readStorage(HISTORY,[]),list=$('historyList');list.replaceChildren();if(!items.length)list.append(el('p','status neutral','Здесь будут сохранённые проверки, когда вы добавите первую.'));for(const item of items){const row=el('article','history-item'),copy=el('div');copy.append(el('strong','',item.title,true));copy.append(el('small','',[dateFmt(item.date),item.fields.packLabel,item.fields.shelfPrice?money(n(item.fields.shelfPrice)):''].filter(Boolean).join(' · ')));const actions=el('div','history-actions');const open=el('button','button small','Открыть');open.onclick=()=>{$('removePhoto').click();if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();setFields(item.fields);state={...item.state,observations:[],observationStatus:''};if(state.identityOnly)liveStatus=state.metadataExcluded?'Карточка распознана. Проверенных цен по этой категории в Pereplata нет.':'Карточка распознана. Для актуальных цен нажмите «Сравнить цены».';renderProduct();setStatus('lookupStatus',state.lookupStatus||'Проверка из истории. Обновите цены перед покупкой.',state.lookupKind||'neutral');renderAll();switchTab('scan');saveDraft();if(state.code&&!state.identityOnly&&!state.metadataExcluded){refreshPrices(state.code);refreshLive(state.code);}else if(state.catalogId)refreshLive('',false,null,state.catalogId);};const del=el('button','button small','×');uiAttr(del,'aria-label','Удалить проверку');del.onclick=()=>{writeStorage(HISTORY,items.filter(x=>x.id!==item.id));renderHistory();};actions.append(open,del);row.append(copy,actions);list.append(row);}}
 $('startCamera').onclick=startCamera;$('stopCamera').onclick=stopCamera;
 $('takePhoto').onclick=()=>{$('cameraFile').click();};$('uploadPhoto').onclick=()=>{$('galleryFile').click();};
@@ -341,4 +465,4 @@ $('offerUnit').value=val('unit');renderAll();switchTab(location.hash.slice(1)||'
 if(state.code&&!state.identityOnly&&!state.metadataExcluded)refreshLive(state.code);else if(state.catalogId)refreshLive('',false,null,state.catalogId);
 if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'||location.hostname==='127.0.0.1'))navigator.serviceWorker.register('./sw.js').catch(()=>{});
 
-$('appLang').addEventListener('change',()=>{CM_I18N.change($('appLang').value);renderAll();if(!$('historyPage').hidden)renderHistory();});
+$('appLang').addEventListener('change',()=>{CM_I18N.change($('appLang').value);renderAll();if(!$('historyPage').hidden)renderHistory();if(!$('basketPage').hidden)renderBasket();});

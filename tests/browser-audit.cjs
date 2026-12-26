@@ -11,18 +11,19 @@ const profiles=[['se',375,667,phone,'ru'],['14',390,844,phone,'uk'],['17max',440
 const code='3017620422003',other='4006381333931';
 const exact={title:'Test Product 100 г',brand:'Test',barcode:code,productId:'123',link:'https://pereplata.com.ua/product/123',offers:Array.from({length:23},(_,i)=>({store:'Fixture '+(i+1),price:30+i,note:''}))};
 const wrong={...exact,title:'Another Product 200 г',barcode:other,productId:'124',offers:[{store:'Wrong fixture',price:1}]};
+const second={...wrong,title:'Another Product 200 г',offers:[{store:'Fixture 1',price:20,note:'Terms fixture'},{store:'Fixture 2',price:17,note:''},{store:'Fixture 24',price:1,note:''}]};
 const facts={code,product_name:'Test Product',brands:'Test',quantity:'100 г',product_quantity:100,product_quantity_unit:'g',product_type:'food'};
 const langs={uk:['Пропозиція стосується','Підтвердити для цього товару'],ru:['Предложение относится','Подтвердить для этого товара'],en:['Offer belongs','Confirm for this product']};
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port+'/';let count=0;try{for(const [engine,type] of [['chromium',chromium],['webkit',webkit]]){
 const browser=await type.launch({headless:true});try{
 for(const [name,width,height,ua,lang] of profiles){
-const c=await browser.newContext({viewport:{width,height},...(ua?{userAgent:ua}:{}),isMobile:!!ua,hasTouch:!!ua,deviceScaleFactor:1,serviceWorkers:'block',reducedMotion:'reduce'}),p=await c.newPage(),errors=[];let priceCalls=0;
+const c=await browser.newContext({viewport:{width,height},...(ua?{userAgent:ua}:{}),isMobile:!!ua,hasTouch:!!ua,deviceScaleFactor:1,serviceWorkers:'block',reducedMotion:'reduce'}),p=await c.newPage(),errors=[];let priceCalls=0,basketFail=false;
 try{
 p.on('pageerror',e=>errors.push(e.message));p.on('dialog',d=>d.accept());
 await p.addInitScript(lang=>{if(!localStorage.getItem('checkmate.locale.v1'))localStorage.setItem('checkmate.locale.v1',lang);Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:()=>Promise.reject(new DOMException('denied','NotAllowedError'))}});window.BarcodeDetector=class{async detect(){return []}};window.Tesseract={async createWorker(){return {async setParameters(){},async recognize(){window.__recognitionStarted=true;await new Promise(r=>setTimeout(r,900));return {data:{text:'OLD PHOTO PRODUCT 200 g',confidence:99}};},async terminate(){}}}};},lang);
 await p.route('**/*',async r=>{
 const u=new URL(r.request().url());
-if(u.pathname==='/api/live-prices'){priceCalls++;const requested=u.searchParams.get('code');return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{products:requested===code?[wrong,exact]:requested===other?[wrong]:[],isToday:true,updated:'26 грудня 2026',city:'Київ',source:'Pereplata'}});}
+if(u.pathname==='/api/live-prices'){priceCalls++;const requested=u.searchParams.get('code');if(basketFail&&requested===other)return r.fulfill({status:503,body:'unavailable'});return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{products:requested===code?[wrong,exact]:requested===other?[second]:[],isToday:true,updated:'26 грудня 2026',city:'Київ',source:'Pereplata',currency:'UAH'}});}
 if(r.request().url().startsWith(base))return r.continue();
 if(u.hostname==='prices.openfoodfacts.org')return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{items:[]}});
 if(u.hostname==='world.openfoodfacts.org'&&u.pathname.includes('/product/'))return r.fulfill({headers:{'access-control-allow-origin':'*'},json:u.pathname.endsWith(code)?{status:1,product:facts}:{status:0}});
@@ -97,7 +98,43 @@ const geom=await p.evaluate(()=>({width:window.innerWidth,scroll:document.docume
 assert.ok(geom.scroll<=geom.width+2,JSON.stringify({name,geom}));assert.ok(geom.nav.left>=-1&&geom.nav.right<=width+1);
 if(name==='14'||name==='14-landscape')await p.screenshot({path:path.join(out,name+'-'+engine+'.png')});
 await p.locator('[data-tab=info]').click();assert.ok(await p.locator('#infoPage').isVisible());await p.locator('#newScan').click();assert.ok(await p.locator('#scanPage').isVisible());
-assert.deepEqual(errors,[]);count++;console.log('PASS',engine,name,lang,'barcode, 23 fixture offers, identity, history, OCR cancellation, camera denial, language, layout');
+
+/* Basket totals: exact identity, package count, comparable full totals only, persistence and failure. */
+await p.locator('#resetScan').click();
+await p.locator('#barcode').fill(code);await p.locator('#barcodeForm button').click();await p.locator('#liveResults .basket-add').waitFor();
+await p.locator('#liveResults .basket-add').click();await p.locator('#liveResults .basket-add').click();
+await p.waitForFunction(()=>document.getElementById('productName').value==='Test Product'&&!document.getElementById('productDetails').open);await p.locator('#productDetails summary').click();await p.locator('#productName').fill('Edited wrong product');assert.equal(await p.locator('#liveResults .basket-add').count(),0,'edited product cannot be added');
+await p.locator('#resetScan').click();await p.locator('#barcode').fill(other);await p.locator('#barcodeForm button').click();
+await p.locator('#liveResults .basket-add').waitFor();await p.locator('#liveResults .basket-add').click();await p.locator('[data-tab=basket]').click();
+await p.locator('#basketItems .basket-item').first().waitFor();
+assert.equal(await p.locator('#basketItems .basket-item').count(),2);
+assert.equal(await p.locator('#basketItems output').first().textContent(),'2','duplicate increments quantity only');
+const completeRows=p.locator('#basketStores .basket-store[data-complete="true"]'),partialRows=p.locator('#basketStores .basket-store[data-complete="false"]');
+assert.equal(await completeRows.count(),2);assert.equal(await completeRows.first().getAttribute('data-cents'),'7900');assert.equal(await completeRows.nth(1).getAttribute('data-cents'),'8000');assert.equal(await completeRows.first().locator('strong').first().textContent(),'Fixture 2');assert.equal(await partialRows.count(),22);
+assert.ok((await p.locator('#basketStores .basket-store').first().getAttribute('class')).includes('best'));
+assert.equal(await p.locator('#basketStores .basket-store[data-complete="false"].best').count(),0);
+assert.equal(await p.locator('#basketStores .basket-store[data-complete="false"][data-cents="100"]').count(),1,'cheap partial never ranks as full basket');
+await p.locator('#basketItems .basket-item').first().locator('.basket-qty button').first().click();
+assert.equal(await completeRows.first().getAttribute('data-cents'),'4800');
+await p.locator('#basketItems .basket-item').first().locator('.basket-qty button').nth(1).click();
+await p.locator('#appLang').selectOption('en');assert.equal(await p.locator('#basketPage h1').textContent(),'Smart basket');assert.equal(await p.locator('[data-tab=basket] span').textContent(),'Basket');
+await p.reload({waitUntil:'load'});await p.locator('#basketItems .basket-item').first().waitFor();
+assert.equal(await p.locator('#basketItems .basket-item').count(),2);assert.equal(await p.locator('#basketItems output').first().textContent(),'2');assert.equal(await completeRows.first().getAttribute('data-cents'),'7900');
+await p.locator('#basketCity').selectOption('lviv');assert.equal(await p.locator('#basketStores .basket-store').count(),0,'changing city invalidates all old snapshots');
+await p.locator('#refreshBasket').click();await p.waitForFunction(()=>document.getElementById('refreshBasket').disabled===false);
+assert.equal(await completeRows.count(),2);
+basketFail=true;await p.locator('#refreshBasket').click();await p.waitForFunction(()=>document.getElementById('refreshBasket').disabled===false);
+assert.equal(await completeRows.count(),0,'failed refresh may not preserve old complete totals');assert.equal(await p.locator('#basketStores .best').count(),0);assert.equal(await p.locator('#basketStores .live-best').count(),0);
+basketFail=false;await p.locator('#refreshBasket').click();await p.waitForFunction(()=>document.getElementById('refreshBasket').disabled===false);assert.equal(await completeRows.count(),2);
+await p.evaluate(()=>{basket.items[0].snapshot.day='2000-01-01';renderBasket()});assert.equal(await completeRows.count(),0,'stale price is excluded from complete totals');
+await p.locator('#refreshBasket').click();await p.waitForFunction(()=>document.getElementById('refreshBasket').disabled===false);assert.equal(await completeRows.count(),2);
+const basketGeom=await p.evaluate(()=>({width:window.innerWidth,scroll:document.documentElement.scrollWidth,buttons:Array.from(document.querySelectorAll('.basket-qty button')).map(x=>({w:x.getBoundingClientRect().width,h:x.getBoundingClientRect().height})),nav:document.querySelector('.bottom-nav').getBoundingClientRect().toJSON()}));
+assert.ok(basketGeom.scroll<=basketGeom.width+2,JSON.stringify({name,basketGeom}));assert.ok(basketGeom.buttons.every(x=>x.w>=43&&x.h>=43));assert.ok(basketGeom.nav.left>=-1&&basketGeom.nav.right<=width+1);
+if(name==='14'||name==='14-landscape')await p.screenshot({path:path.join(out,'basket-'+name+'-'+engine+'.png')});
+await p.locator('#basketItems .basket-delete').last().click();assert.equal(await p.locator('#basketItems .basket-item').count(),1);
+await p.locator('#clearBasket').click();assert.equal(await p.locator('#basketItems .basket-item').count(),0);assert.equal(await p.locator('#basketStores .basket-store').count(),0);await p.reload({waitUntil:'load'});assert.equal(await p.locator('#basketItems .basket-item').count(),0);
+
+assert.deepEqual(errors,[]);count++;console.log('PASS',engine,name,lang,'barcode, 23 fixture offers, identity, history, OCR cancellation, camera denial, language, layout, basket totals, missing and stale prices, persistence');
 }finally{await c.close();}
 }
 }finally{await browser.close();}
