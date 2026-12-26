@@ -1,5 +1,10 @@
-const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{chromium,webkit}=require('playwright');
-const root=process.cwd(),base='https://89philgood.github.io/checkmate/',out=path.join(root,'audit-screenshots');fs.mkdirSync(out,{recursive:true});
+const assert=require('node:assert/strict'),fs=require('node:fs'),http=require('node:http'),path=require('node:path'),{chromium,webkit}=require('playwright');
+const root=process.cwd(),out=path.join(root,'audit-screenshots');fs.mkdirSync(out,{recursive:true});
+const server=http.createServer((req,res)=>{
+ const rel=decodeURIComponent(new URL(req.url,'http://localhost').pathname).replace(/^\/+/, '')||'index.html',f=path.resolve(root,rel);
+ if(!f.startsWith(root+path.sep)){res.writeHead(403);return res.end();}
+ fs.readFile(f,(err,buf)=>{if(err){res.writeHead(404);return res.end();}res.writeHead(200,{'Content-Type':({'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.json':'application/json','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml'})[path.extname(f)]||'application/octet-stream'});res.end(buf);});
+});
 const phone='Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 const ipad='Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
 const profiles=[['se',375,667,phone,'ru'],['14',390,844,phone,'uk'],['17max',440,956,phone,'en'],['14-landscape',844,390,phone,'en'],['ipad',1024,768,ipad,'uk'],['desktop',1366,768,undefined,'ru']];
@@ -8,17 +13,17 @@ const exact={title:'Test Product 100 г',brand:'Test',barcode:code,productId:'12
 const wrong={...exact,title:'Another Product 200 г',barcode:other,productId:'124',offers:[{store:'Wrong fixture',price:1}]};
 const facts={code,product_name:'Test Product',brands:'Test',quantity:'100 г',product_quantity:100,product_quantity_unit:'g',product_type:'food'};
 const langs={uk:['Пропозиція стосується','Підтвердити для цього товару'],ru:['Предложение относится','Подтвердить для этого товара'],en:['Offer belongs','Confirm for this product']};
-(async()=>{let count=0;for(const [engine,type] of [['chromium',chromium],['webkit',webkit]]){
+(async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port+'/';let count=0;try{for(const [engine,type] of [['chromium',chromium],['webkit',webkit]]){
 const browser=await type.launch({headless:true});try{
 for(const [name,width,height,ua,lang] of profiles){
 const c=await browser.newContext({viewport:{width,height},...(ua?{userAgent:ua}:{}),isMobile:!!ua,hasTouch:!!ua,deviceScaleFactor:1,serviceWorkers:'block',reducedMotion:'reduce'}),p=await c.newPage(),errors=[];let priceCalls=0;
 try{
 p.on('pageerror',e=>errors.push(e.message));p.on('dialog',d=>d.accept());
-await p.addInitScript(lang=>{localStorage.setItem('checkmate.locale.v1',lang);Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:()=>Promise.reject(new DOMException('denied','NotAllowedError'))}});window.BarcodeDetector=class{async detect(){return []}};window.Tesseract={async createWorker(){return {async setParameters(){},async recognize(){window.__recognitionStarted=true;await new Promise(r=>setTimeout(r,900));return {data:{text:'OLD PHOTO PRODUCT 200 g',confidence:99}};},async terminate(){}}}};},lang);
+await p.addInitScript(lang=>{if(!localStorage.getItem('checkmate.locale.v1'))localStorage.setItem('checkmate.locale.v1',lang);Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:()=>Promise.reject(new DOMException('denied','NotAllowedError'))}});window.BarcodeDetector=class{async detect(){return []}};window.Tesseract={async createWorker(){return {async setParameters(){},async recognize(){window.__recognitionStarted=true;await new Promise(r=>setTimeout(r,900));return {data:{text:'OLD PHOTO PRODUCT 200 g',confidence:99}};},async terminate(){}}}};},lang);
 await p.route('**/*',async r=>{
 const u=new URL(r.request().url());
-if(u.hostname==='89philgood.github.io'){const f=path.resolve(root,u.pathname.replace(/^\/checkmate\//,'')||'index.html');if(!f.startsWith(root+path.sep)||!fs.existsSync(f)||!fs.statSync(f).isFile())return r.fulfill({status:404});return r.fulfill({status:200,body:fs.readFileSync(f),contentType:({'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.json':'application/json','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml'})[path.extname(f)]||'application/octet-stream'});}
 if(u.pathname==='/api/live-prices'){priceCalls++;const requested=u.searchParams.get('code');return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{products:requested===code?[wrong,exact]:requested===other?[wrong]:[],isToday:true,updated:'26 грудня 2026',city:'Київ',source:'Pereplata'}});}
+if(r.request().url().startsWith(base))return r.continue();
 if(u.hostname==='prices.openfoodfacts.org')return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{items:[]}});
 if(u.hostname==='world.openfoodfacts.org'&&u.pathname.includes('/product/'))return r.fulfill({headers:{'access-control-allow-origin':'*'},json:u.pathname.endsWith(code)?{status:1,product:facts}:{status:0}});
 return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{hits:[],products:[]}});
@@ -59,4 +64,5 @@ assert.deepEqual(errors,[]);count++;console.log('PASS',engine,name,lang,'barcode
 }finally{await browser.close();}
 }
 console.log('PASS profiles',count);
+}finally{server.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
