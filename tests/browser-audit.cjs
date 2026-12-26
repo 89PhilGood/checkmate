@@ -16,14 +16,31 @@ const facts={code,product_name:'Test Product',brands:'Test',quantity:'100 г',pr
 const langs={uk:['Пропозиція стосується','Підтвердити для цього товару'],ru:['Предложение относится','Подтвердить для этого товара'],en:['Offer belongs','Confirm for this product']};
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port+'/';let count=0;try{for(const [engine,type] of [['chromium',chromium],['webkit',webkit]]){
 const browser=await type.launch({headless:true});try{
+if(engine==='chromium'){
+ const ctx=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'}),page=await ctx.newPage();
+ try{
+  await page.route('**/*',r=>r.request().url().startsWith(base)?r.continue():r.fulfill({status:503,headers:{'access-control-allow-origin':'*'},body:'fixture unavailable'}));
+  await page.goto(base,{waitUntil:'load'});
+  const actual=await page.evaluate(async()=>{
+   const canvas=document.createElement('canvas');canvas.width=900;canvas.height=800;const c=canvas.getContext('2d');c.fillStyle='#d8d4cb';c.fillRect(0,0,900,800);c.fillStyle='#16355b';c.fillRect(130,110,640,560);c.fillStyle='#ffffff';c.textAlign='center';c.font='bold 75px Arial';c.fillText('AQUARISE',450,290);c.font='48px Arial';c.fillText('Mineral Water',450,380);c.font='bold 64px Arial';c.fillText('0.7 L',450,530);
+   const engine=await loadTesseract();const worker=await engine.createWorker(['eng','ukr','rus'],1,{workerPath:new URL('./vendor/worker.min.js',location.href).href,corePath:new URL('./vendor/tesseract-core-lstm.wasm.js',location.href).href,langPath:new URL('./vendor/lang',location.href).href,workerBlobURL:false});
+   try{await worker.setParameters({tessedit_pageseg_mode:11});const a=await timedRecognition(worker,canvas,25000);await worker.setParameters({tessedit_pageseg_mode:6});const b=await timedRecognition(worker,enhanceCanvas(upscaleLabel(cropCanvas(canvas,.15,.14,.71,.70)),true),25000);const texts=[a,b].map(r=>({text:r.data.text,confidence:r.data.confidence}));return {texts,assessment:assessPhotoReadings(texts)};}finally{await worker.terminate();}
+  });
+  assert.ok(actual.texts.some(r=>/AQUARISE/i.test(r.text)),JSON.stringify(actual));
+  assert.ok(actual.texts.some(r=>/0[.,]7\s*l/i.test(r.text)),JSON.stringify(actual));
+  assert.ok(actual.assessment.name.includes('AQUARISE'),JSON.stringify(actual));
+  assert.ok(actual.assessment.pack&&actual.assessment.pack.unit==='l'&&actual.assessment.pack.quantity===.7,JSON.stringify(actual));
+  console.log('PASS real bundled Tesseract OCR, dark label, brand and decimal litres without a camera or network provider');
+ }finally{await ctx.close()}
+}
 for(const [name,width,height,ua,lang] of profiles){
-const c=await browser.newContext({viewport:{width,height},...(ua?{userAgent:ua}:{}),isMobile:!!ua,hasTouch:!!ua,deviceScaleFactor:1,serviceWorkers:'block',reducedMotion:'reduce'}),p=await c.newPage(),errors=[];let priceCalls=0,basketFail=false,basketConflict=false,dialogChoice='accept',dialogs=0;
+const c=await browser.newContext({viewport:{width,height},...(ua?{userAgent:ua}:{}),isMobile:!!ua,hasTouch:!!ua,deviceScaleFactor:1,serviceWorkers:'block',reducedMotion:'reduce'}),p=await c.newPage(),errors=[];let priceCalls=0,basketFail=false,basketConflict=false,dialogChoice='accept',dialogs=0,pauseBasketOther=false,releaseBasketOther=null;
 try{
 p.on('pageerror',e=>errors.push(e.message));p.on('dialog',d=>{dialogs++;return dialogChoice==='dismiss'?d.dismiss():d.accept();});
-await p.addInitScript(lang=>{if(!localStorage.getItem('checkmate.locale.v1'))localStorage.setItem('checkmate.locale.v1',lang);Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:()=>Promise.reject(new DOMException('denied','NotAllowedError'))}});window.BarcodeDetector=class{async detect(){return []}};window.Tesseract={async createWorker(){return {async setParameters(){},async recognize(){window.__recognitionStarted=true;await new Promise(r=>setTimeout(r,900));return {data:{text:'OLD PHOTO PRODUCT 200 g',confidence:99}};},async terminate(){}}}};},lang);
+await p.addInitScript(lang=>{if(!localStorage.getItem('checkmate.locale.v1'))localStorage.setItem('checkmate.locale.v1',lang);Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:()=>Promise.reject(new DOMException('denied','NotAllowedError'))}});window.BarcodeDetector=class{async detect(){return []}};window.Tesseract={async createWorker(){return {async setParameters(){},async recognize(){window.__recognitionStarted=true;await new Promise(r=>setTimeout(r,window.__cmOCRFixture?30:900));const sample=window.__cmOCRFixture?.shift();return {data:sample||{text:'OLD PHOTO PRODUCT 200 g',confidence:99}};},async terminate(){}}}};},lang);
 await p.route('**/*',async r=>{
 const u=new URL(r.request().url());
-if(u.pathname==='/api/live-prices'){priceCalls++;const requested=u.searchParams.get('code');if(basketFail&&requested===other)return r.fulfill({status:503,body:'unavailable'});return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{products:requested===code?[wrong,basketConflict?{...exact,title:'Test Product 200 г'}:exact]:requested===other?[second]:[],isToday:true,updated:'26 грудня 2026',city:'Київ',source:'Pereplata',currency:'UAH'}});}
+if(u.pathname==='/api/live-prices'){priceCalls++;const requested=u.searchParams.get('code');if(pauseBasketOther&&requested===other)await new Promise(resolve=>releaseBasketOther=resolve);if(basketFail&&requested===other)return r.fulfill({status:503,body:'unavailable'});return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{products:requested===code?[wrong,basketConflict?{...exact,title:'Test Product 200 г'}:exact]:requested===other?[second]:[],isToday:true,updated:'26 грудня 2026',city:'Київ',source:'Pereplata',currency:'UAH'}});}
 if(r.request().url().startsWith(base))return r.continue();
 if(u.hostname==='prices.openfoodfacts.org')return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{items:[]}});
 if(u.hostname==='world.openfoodfacts.org'&&u.pathname.includes('/product/'))return r.fulfill({headers:{'access-control-allow-origin':'*'},json:u.pathname.endsWith(code)?{status:1,product:basketConflict?{...facts,quantity:'200 г',product_quantity:200}:facts}:{status:0}});
@@ -88,6 +105,18 @@ await p.locator('#appLang').selectOption(lang==='en'?'uk':'en');assert.equal(awa
 await p.reload({waitUntil:'load'});assert.equal(await p.locator('#appLang').inputValue(),lang==='en'?'uk':'en');
 await p.locator('#resetScan').click();
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAYElEQVR4nO3PQQ0AIBDAMMC/50MEj4ZkVbDtmVk/OzrgVQNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgPaBXKqA31N0fbGAAAAAElFTkSuQmCC','base64');
+// A realistic low-confidence multi-pass result must not create a product or send a query.
+let beforeOCR=priceCalls;
+await p.evaluate(()=>{window.__cmOCRFixture=[{text:'Года\n357 г',confidence:43},{text:'NGI Года\n357 г',confidence:37},{text:'3 ante aa i 3 aa i',confidence:30}];});
+await p.locator('#galleryFile').setInputFiles({name:'synthetic-noisy.png',mimeType:'image/png',buffer:png});
+await p.waitForFunction(()=>!document.getElementById('ocrReview').hidden&&!photoBusy);
+assert.ok((await p.locator('#scanStatus').getAttribute('class')).includes('warn'));
+assert.equal(await p.locator('#productName').inputValue(),'');assert.equal(await p.locator('#quantity').inputValue(),'');assert.equal(await p.locator('#nameChoices button').count(),0);assert.equal(priceCalls,beforeOCR,'uncertain OCR cannot auto-query');
+// Retrying by tapping a label is a local, reversible crop, not a new upload.
+await p.evaluate(()=>{window.__cmOCRFixture=[{text:'AQUARISE Mineral Water\n0.7 L',confidence:70},{text:'AQUARISE Mineral Water\n700 ml',confidence:68},{text:'AQUARISE Mineral Water\n0.7 L',confidence:69}];});
+await p.locator('#previewImage').click();await p.waitForFunction(()=>photoZoom&&!photoBusy);
+assert.equal(await p.locator('#productName').inputValue(),'');assert.ok(await p.locator('#nameChoices button').count()>0);assert.equal(priceCalls,beforeOCR,'name confirmation occurs before network lookup');
+await p.evaluate(()=>{window.__cmOCRFixture=null;window.__recognitionStarted=false;});await p.locator('#resetScan').click();
 await p.locator('#galleryFile').setInputFiles({name:'synthetic.png',mimeType:'image/png',buffer:png});
 await p.locator('#imagePreview').waitFor();
 await p.waitForFunction(()=>window.__recognitionStarted===true,{},{timeout:10000});
@@ -144,6 +173,12 @@ await p.locator('#basketCity').selectOption('lviv');assert.equal(await p.locator
 await p.locator('#basketScan').click();assert.equal(await p.locator('#liveCity').inputValue(),'lviv','new basket scan uses chosen city');assert.equal(await p.locator('#barcode').inputValue(),'');await p.locator('[data-tab=basket]').click();assert.equal(await p.locator('#basketItems .basket-item').count(),2,'starting scan never clears basket');
 await p.locator('#refreshBasket').click();await p.waitForFunction(()=>document.getElementById('refreshBasket').disabled===false);
 assert.equal(await completeRows.count(),2);
+// Quantity edits during a deferred second response must not cancel the refresh.
+pauseBasketOther=true;releaseBasketOther=null;await p.locator('#refreshBasket').click();
+for(let i=0;i<100&&!releaseBasketOther;i++)await new Promise(r=>setTimeout(r,30));assert.ok(releaseBasketOther,'second request is pending');
+await p.locator('#basketItems .basket-item').first().locator('.basket-qty button').nth(1).click();assert.equal(await p.locator('#refreshBasket').isDisabled(),true,'quantity edit keeps refresh active');assert.equal(await p.locator('#basketItems output').first().textContent(),'3');
+pauseBasketOther=false;releaseBasketOther();await p.waitForFunction(()=>document.getElementById('refreshBasket').disabled===false);assert.equal(await completeRows.count(),2,'second response still completes');
+await p.locator('#basketItems .basket-item').first().locator('.basket-qty button').first().click();assert.equal(await completeRows.first().getAttribute('data-cents'),'7900');
 basketFail=true;await p.locator('#refreshBasket').click();await p.waitForFunction(()=>document.getElementById('refreshBasket').disabled===false);
 assert.equal(await completeRows.count(),0,'failed refresh may not preserve old complete totals');assert.equal(await p.locator('#basketStores .best').count(),0);assert.equal(await p.locator('#basketStores .live-best').count(),0);
 basketFail=false;await p.locator('#refreshBasket').click();await p.waitForFunction(()=>document.getElementById('refreshBasket').disabled===false);assert.equal(await completeRows.count(),2);

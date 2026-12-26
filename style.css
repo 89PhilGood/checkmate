@@ -58,3 +58,10 @@ details>summary{cursor:pointer;font-size:14px;font-weight:700;color:#c4dccb;min-
 @media(max-width:430px){.basket-item{grid-template-columns:minmax(0,1fr)}.basket-qty{justify-content:flex-start}.basket-store-head .price-main{font-size:18px}.bottom-nav button{font-size:11px}.bottom-nav{padding-left:7px;padding-right:7px}}
 
 .basket-estimate{border-left:3px solid #a2c4b7;padding:8px 10px;background:#0b211a;margin:9px 0;line-height:1.5}
+
+/* In installed iOS web apps, protect the translucent system bar while scrolling. */
+#previewImage{cursor:zoom-in;touch-action:manipulation}
+html.cm-standalone{--cm-status-top:0px;scroll-padding-top:calc(var(--cm-status-top) + 12px)}
+@media(orientation:portrait){html.cm-standalone{--cm-status-top:24px;--cm-status-top:max(24px,env(safe-area-inset-top,0px))}}
+html.cm-standalone body::before{content:"";position:fixed;top:0;left:0;right:0;height:var(--cm-status-top);background:#0a151a;pointer-events:none;z-index:12}
+html.cm-standalone .app{padding-top:calc(var(--cm-status-top) + 14px)}
