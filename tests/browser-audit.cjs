@@ -35,13 +35,26 @@ const amounts=await p.evaluate(()=>[
  ocrCandidates('1\u00a0234,25 UAH'),
  ocrCandidates('1234567 грн\n99,999 грн\n12 34 грн\n500 г\n20%'),
  ocrCandidates('ціна 129,50 грн\n79,99 грн'),
- ocrCandidates('PRODUCT 200 г\n1 299,00')
+ ocrCandidates('PRODUCT 200 г\n1 299,00'),
+ ocrCandidates('129,90 грн/кг'),
+ ocrCandidates('Економія 30,00 грн'),
+ ocrCandidates('34.99 грн/100 г\n49,90'),
+ ocrCandidates('1’299,50 грн'),
+ ocrCandidates("1'29,50 грн"),
+ ocrCandidates('Цена за 100 г 34,99 грн\nСкидка 30,00 грн'),
+ ocrCandidates('Save 30.00 UAH\nOld price 50.00 UAH\nPrice 35.00 UAH')
 ]);
-assert.deepEqual(amounts,[[1299],[2499.5,499],[1234.25],[],[129.5,79.99],[1299]],'OCR must preserve thousands and reject malformed price tokens');
-await p.evaluate(()=>applyPhotoFields('TEST PRODUCT\n200 г\n1 299,50 грн'));
-assert.equal(await p.locator('#shelfPrice').inputValue(),'1299.5','OCR price applied to existing UI');
+assert.deepEqual(amounts,[[1299],[2499.5,499],[1234.25],[],[129.5,79.99],[1299],[],[],[49.9],[1299.5],[],[],[35]],'OCR must preserve full amounts and exclude unit rates and savings');
+assert.equal(await p.evaluate(()=>ocrPack('34.99 грн/100 г')),null,'unit-rate denominator is not package size');
+await p.evaluate(()=>{document.getElementById('ocrReview').hidden=false;applyPhotoFields('TEST PRODUCT\n200 г\n1 299,50 грн');});
+assert.equal(await p.locator('#shelfPrice').inputValue(),'','OCR candidates require a human selection');
 assert.equal(await p.locator('#quantity').inputValue(),'200');
 assert.equal(await p.locator('#priceChoices button').count(),1);
+await p.locator('#priceChoices button').click();
+assert.equal(await p.locator('#shelfPrice').inputValue(),'1299.5','confirmed OCR price applied to existing UI');
+await p.evaluate(()=>applyPhotoFields('Економія 30,00 грн'));
+assert.equal(await p.locator('#shelfPrice').inputValue(),'1299.5','OCR never overwrites confirmed or manually entered price without tap');
+assert.equal(await p.locator('#priceChoices button').count(),0);
 await p.locator('#resetScan').click();
 
 await p.locator('#startCamera').click();await p.waitForFunction(()=>document.getElementById('scanStatus').className.includes('warn'));
@@ -51,7 +64,18 @@ await p.locator('#barcode').fill(code);await p.locator('#barcodeForm button').cl
 await p.locator('#liveResults .live-offer').first().waitFor();assert.equal(await p.locator('#liveResults .live-offer').count(),23);
 assert.equal(await p.locator('#liveResults').getByText('Wrong fixture',{exact:false}).count(),0);
 await p.waitForFunction(()=>document.getElementById('productName').value==='Test Product'&&!document.getElementById('productDetails').open);await p.locator('#productDetails summary').click();await p.locator('#productName').waitFor();
-assert.equal(await p.locator('#productName').inputValue(),'Test Product');await p.locator('#shelfPrice').fill('70');
+assert.equal(await p.locator('#productName').inputValue(),'Test Product');
+await p.evaluate(code=>{document.getElementById('ocrReview').hidden=false;applyPhotoFields('129,90 грн/кг\nЕкономія 30,00 грн',code);},code);
+assert.equal(await p.locator('#priceChoices button').count(),0);
+assert.equal(await p.locator('#shelfPrice').inputValue(),'');
+assert.ok(!(await p.locator('#liveResults .live-best').textContent()).match(/\d+\.\d+%/),'rate-only price cannot produce catalog savings');
+await p.evaluate(code=>applyPhotoFields('34.99 грн/100 г\n49,90',code),code);
+assert.equal(await p.locator('#shelfPrice').inputValue(),'','plain amount not confirmed');
+assert.equal(await p.locator('#priceChoices button').count(),1);
+await p.locator('#priceChoices button').click();
+assert.equal(await p.locator('#shelfPrice').inputValue(),'49.9');
+assert.ok((await p.locator('#liveResults .live-best').textContent()).match(/\d+\.\d+%/),'confirmed package price enables comparison');
+await p.locator('#shelfPrice').fill('70');
 await p.locator('.more-results summary').click();await p.locator('#offerStore').fill('Verified fixture');await p.locator('#offerPrice').fill('45');await p.locator('#offerDelivery').fill('0');await p.locator('#offerUrl').fill('https://example.com/test-product');await p.locator('#offerConfirmed').check();await p.locator('#offerForm button[type=submit]').click();
 assert.notEqual((await p.locator('#bestPrice').textContent()).trim(),'—');await p.locator('#productName').fill('Different product, same size');
 assert.equal((await p.locator('#bestPrice').textContent()).trim(),'—');assert.ok((await p.locator('#exactOffers').textContent()).includes(langs[lang][0]));
