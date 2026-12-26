@@ -114,7 +114,9 @@ assert.ok((await p.locator('#scanStatus').getAttribute('class')).includes('warn'
 assert.equal(await p.locator('#productName').inputValue(),'');assert.equal(await p.locator('#quantity').inputValue(),'');assert.equal(await p.locator('#nameChoices button').count(),0);assert.equal(priceCalls,beforeOCR,'uncertain OCR cannot auto-query');
 // Retrying by tapping a label is a local, reversible crop, not a new upload.
 await p.evaluate(()=>{window.__cmOCRFixture=[{text:'AQUARISE Mineral Water\n0.7 L',confidence:70},{text:'AQUARISE Mineral Water\n700 ml',confidence:68},{text:'AQUARISE Mineral Water\n0.7 L',confidence:69}];});
-await p.locator('#previewImage').click();await p.waitForFunction(()=>photoZoom&&!photoBusy);
+await p.locator('#previewImage').evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+if(ua)await p.locator('#previewImage').tap();else await p.locator('#previewImage').click();
+try{await p.waitForFunction(()=>photoZoom&&!photoBusy,null,{timeout:12000});}catch(e){throw Error('Photo focus failed '+JSON.stringify(await p.evaluate(()=>({zoom:photoZoom,busy:photoBusy,status:document.getElementById('scanStatus').textContent,preview:document.getElementById('previewImage').getBoundingClientRect().toJSON(),natural:[document.getElementById('previewImage').naturalWidth,document.getElementById('previewImage').naturalHeight]}))),{cause:e});}
 assert.equal(await p.locator('#productName').inputValue(),'');assert.ok(await p.locator('#nameChoices button').count()>0);assert.equal(priceCalls,beforeOCR,'name confirmation occurs before network lookup');
 await p.evaluate(()=>{window.__cmOCRFixture=null;window.__recognitionStarted=false;});await p.locator('#resetScan').click();
 await p.locator('#galleryFile').setInputFiles({name:'synthetic.png',mimeType:'image/png',buffer:png});

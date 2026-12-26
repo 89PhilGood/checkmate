@@ -478,7 +478,17 @@ $('startCamera').onclick=startCamera;$('stopCamera').onclick=stopCamera;
 $('takePhoto').onclick=()=>{$('cameraFile').click();};$('uploadPhoto').onclick=()=>{$('galleryFile').click();};
 for(const id of ['cameraFile','galleryFile'])$(id).onchange=e=>{const f=e.target.files?.[0];e.target.value='';if(f)recognizePhoto(f);};
 $('captureFrame').onclick=()=>{const c=readFrame($('video'));if(c)c.toBlob(blob=>{if(blob)recognizePhoto(blob);},'image/jpeg',.88);};
-$('previewImage').onclick=e=>{if(!activePhotoFile||photoBusy||photoZoom)return;const img=e.currentTarget,r=img.getBoundingClientRect();if(!img.naturalWidth||!img.naturalHeight)return;const k=Math.min(r.width/img.naturalWidth,r.height/img.naturalHeight),w=img.naturalWidth*k,h=img.naturalHeight*k;const x=(e.clientX-r.left-(r.width-w)/2)/w,y=(e.clientY-r.top-(r.height-h)/2)/h;if(x<0||x>1||y<0||y>1)return;photoFocus={x,y};photoZoom=true;uiText($('zoomPhoto'),'⌖ Весь кадр');recognizePhoto(activePhotoFile,true);};
+function focusPhotoAt(img,clientX,clientY){
+ if(!activePhotoFile||photoBusy||photoZoom)return false;const r=img.getBoundingClientRect();if(!img.naturalWidth||!img.naturalHeight)return false;
+ const k=Math.min(r.width/img.naturalWidth,r.height/img.naturalHeight),w=img.naturalWidth*k,h=img.naturalHeight*k;
+ const x=(clientX-r.left-(r.width-w)/2)/w,y=(clientY-r.top-(r.height-h)/2)/h;if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||x>1||y<0||y>1)return false;
+ photoFocus={x,y};photoZoom=true;uiText($('zoomPhoto'),'⌖ Весь кадр');recognizePhoto(activePhotoFile,true);return true;
+}
+const photoPreview=$('previewImage');let photoTouchOrigin=null;
+photoPreview.addEventListener('touchstart',e=>{const t=e.touches[0];photoTouchOrigin=e.touches.length===1&&t?{x:t.clientX,y:t.clientY}:null;},{passive:true});
+photoPreview.addEventListener('touchcancel',()=>{photoTouchOrigin=null;},{passive:true});
+photoPreview.addEventListener('touchend',e=>{const t=e.changedTouches[0],origin=photoTouchOrigin;photoTouchOrigin=null;if(origin&&t&&Math.hypot(t.clientX-origin.x,t.clientY-origin.y)<=12&&focusPhotoAt(photoPreview,t.clientX,t.clientY))e.preventDefault();},{passive:false});
+photoPreview.addEventListener('click',e=>focusPhotoAt(photoPreview,e.clientX,e.clientY));
 $('rotatePhoto').onclick=()=>{if(activePhotoFile){photoRotation=(photoRotation+90)%360;photoFocus={x:.5,y:.53};recognizePhoto(activePhotoFile,true);}};$('zoomPhoto').onclick=()=>{if(activePhotoFile){photoZoom=!photoZoom;uiText($('zoomPhoto'), photoZoom?'⌖ Весь кадр':'⌖ Крупнее этикетка');recognizePhoto(activePhotoFile,true);}};$('removePhoto').onclick=()=>{const pending=photoBusy;stopPhotoWork();if(pending){if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();state.observations=[];state.observationStatus='';renderAll();}photoSuggestions=[];extraPhotoSuggestions=[];activePhotoFile=null;photoRotation=0;photoZoom=false;$('photoTools').hidden=true;uiText($('zoomPhoto'), '⌖ Крупнее этикетка');if(photoUrl)URL.revokeObjectURL(photoUrl);photoUrl=null;$('previewImage').removeAttribute('src');$('imagePreview').hidden=true;$('ocrReview').hidden=true;$('ocrText').value='';setStatus('scanStatus','Фото удалено.');};
 $('useOcr').onclick=async()=>{const text=$('ocrText').value.trim();if(!text)return;const f=applyPhotoFields(text);if(f.code)await lookup(f.code);else if(f.name.length>=3){$('barcode').value='';state.code='';state.product=null;renderProduct();await refreshLive('',true);}else {setStatus('scanStatus','Не удалось выделить название товара. Введите его вручную.','warn');return;}revealPhotoResults();};
 $('barcodeForm').onsubmit=e=>{e.preventDefault();stopPhotoWork();lookup(val('barcode')).then(revealResults);};
