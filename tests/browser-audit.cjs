@@ -17,9 +17,9 @@ const langs={uk:['Пропозиція стосується','Підтверди
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port+'/';let count=0;try{for(const [engine,type] of [['chromium',chromium],['webkit',webkit]]){
 const browser=await type.launch({headless:true});try{
 for(const [name,width,height,ua,lang] of profiles){
-const c=await browser.newContext({viewport:{width,height},...(ua?{userAgent:ua}:{}),isMobile:!!ua,hasTouch:!!ua,deviceScaleFactor:1,serviceWorkers:'block',reducedMotion:'reduce'}),p=await c.newPage(),errors=[];let priceCalls=0,basketFail=false,basketConflict=false;
+const c=await browser.newContext({viewport:{width,height},...(ua?{userAgent:ua}:{}),isMobile:!!ua,hasTouch:!!ua,deviceScaleFactor:1,serviceWorkers:'block',reducedMotion:'reduce'}),p=await c.newPage(),errors=[];let priceCalls=0,basketFail=false,basketConflict=false,dialogChoice='accept',dialogs=0;
 try{
-p.on('pageerror',e=>errors.push(e.message));p.on('dialog',d=>d.accept());
+p.on('pageerror',e=>errors.push(e.message));p.on('dialog',d=>{dialogs++;return dialogChoice==='dismiss'?d.dismiss():d.accept();});
 await p.addInitScript(lang=>{if(!localStorage.getItem('checkmate.locale.v1'))localStorage.setItem('checkmate.locale.v1',lang);Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:()=>Promise.reject(new DOMException('denied','NotAllowedError'))}});window.BarcodeDetector=class{async detect(){return []}};window.Tesseract={async createWorker(){return {async setParameters(){},async recognize(){window.__recognitionStarted=true;await new Promise(r=>setTimeout(r,900));return {data:{text:'OLD PHOTO PRODUCT 200 g',confidence:99}};},async terminate(){}}}};},lang);
 await p.route('**/*',async r=>{
 const u=new URL(r.request().url());
@@ -103,7 +103,21 @@ await p.locator('[data-tab=info]').click();assert.ok(await p.locator('#infoPage'
 await p.locator('#resetScan').click();
 await p.locator('#barcode').fill(code);await p.locator('#barcodeForm button').click();await p.locator('#liveResults .basket-add').waitFor();
 await p.locator('#liveResults .basket-add').click();await p.locator('#liveResults .basket-add').click();
+await p.waitForFunction(()=>document.getElementById('productName').value==='Test Product'&&!document.getElementById('productDetails').open);await p.locator('#productDetails summary').click();
+await p.locator('#shelfPrice').fill('123');await p.locator('[data-tab=basket]').click();
+assert.equal(await p.locator('#basketCount').textContent(),await p.evaluate(()=>tr('Позиций: 1 · Упаковок: 2')),'localized singular-safe count');
+dialogChoice='dismiss';let beforeDialog=dialogs;await p.locator('#basketScan').click();assert.equal(dialogs,beforeDialog+1,'unsaved shelf price needs confirmation');
+assert.equal(await p.locator('#basketPage').isVisible(),true);assert.equal(await p.locator('#shelfPrice').inputValue(),'123');assert.equal(await p.locator('#basketItems output').first().textContent(),'2');
+dialogChoice='accept';await p.locator('[data-tab=scan]').click();await p.locator('#shelfPrice').fill('');
+if(!await p.locator('#offerStore').isVisible())await p.locator('.more-results summary').click();await p.locator('#offerStore').fill('Unsubmitted draft store');await p.locator('[data-tab=basket]').click();
+dialogChoice='dismiss';beforeDialog=dialogs;await p.locator('#basketScan').click();assert.equal(dialogs,beforeDialog+1,'partial manual offer needs confirmation');assert.equal(await p.locator('#offerStore').inputValue(),'Unsubmitted draft store');
+dialogChoice='accept';await p.locator('[data-tab=scan]').click();await p.locator('#offerStore').fill('');await p.locator('[data-tab=basket]').click();
+beforeDialog=dialogs;await p.locator('#basketScan').click();assert.equal(dialogs,beforeDialog,'clean exact basket item opens fresh scan without duplicate confirmation');
+assert.equal(await p.locator('#scanPage').isVisible(),true);assert.equal(await p.locator('#barcode').inputValue(),'');assert.equal(await p.locator('#productName').inputValue(),'');
+await p.locator('#barcode').fill(code);await p.locator('#barcodeForm button').click();await p.locator('#liveResults .basket-add').waitFor();
 await p.waitForFunction(()=>document.getElementById('productName').value==='Test Product'&&!document.getElementById('productDetails').open);await p.locator('#productDetails summary').click();await p.locator('#productName').fill('Edited wrong product');assert.equal(await p.locator('#liveResults .basket-add').count(),0,'edited product cannot be added');
+await p.locator('[data-tab=basket]').click();dialogChoice='dismiss';beforeDialog=dialogs;await p.locator('#basketScan').click();assert.equal(dialogs,beforeDialog+1,'edited draft asks only one confirmation');assert.equal(await p.locator('#basketPage').isVisible(),true);assert.equal(await p.locator('#productName').inputValue(),'Edited wrong product');
+dialogChoice='accept';beforeDialog=dialogs;await p.locator('#basketScan').click();assert.equal(dialogs,beforeDialog+1,'accepted edited draft resets with one confirmation');assert.equal(await p.locator('#scanPage').isVisible(),true);assert.equal(await p.locator('#productName').inputValue(),'');
 
 basketConflict=true;await p.locator('#resetScan').click();await p.locator('#barcode').fill(code);await p.locator('#barcodeForm button').click();await p.locator('#liveResults .basket-add').waitFor();await p.locator('#liveResults .basket-add').click();
 await p.locator('#basketPage').waitFor();assert.equal(await p.locator('#basketItems .basket-item').count(),1);assert.equal(await p.locator('#basketItems output').first().textContent(),'2','different pack with same EAN/catalog ID must not merge');
@@ -112,6 +126,7 @@ await p.locator('#resetScan').click();await p.locator('#barcode').fill(other);aw
 await p.locator('#liveResults .basket-add').waitFor();await p.locator('#liveResults .basket-add').click();await p.locator('[data-tab=basket]').click();
 await p.locator('#basketItems .basket-item').first().waitFor();
 assert.equal(await p.locator('#basketItems .basket-item').count(),2);
+assert.equal(await p.locator('#basketCount').textContent(),await p.evaluate(()=>tr('Позиций: 2 · Упаковок: 3')),'localized plural-safe count');
 assert.equal(await p.evaluate(()=>basketIdentityCompatible({title:'Test Product 100 г',barcode:'3017620422003',productId:'123',quantity:100,unit:'g'},{title:'Test Product 100 г',barcode:'4006381333931',productId:'123',quantity:100,unit:'g'})),false,'different EAN cannot merge under same catalogue ID');
 assert.equal(await p.locator('#basketItems output').first().textContent(),'2','duplicate increments quantity only');
 const completeRows=p.locator('#basketStores .basket-store[data-complete="true"]'),partialRows=p.locator('#basketStores .basket-store[data-complete="false"]');
@@ -122,10 +137,11 @@ assert.equal(await p.locator('#basketStores .basket-store[data-complete="false"]
 await p.locator('#basketItems .basket-item').first().locator('.basket-qty button').first().click();
 assert.equal(await completeRows.first().getAttribute('data-cents'),'4800');
 await p.locator('#basketItems .basket-item').first().locator('.basket-qty button').nth(1).click();
-await p.locator('#appLang').selectOption('en');assert.equal(await p.locator('#basketPage h1').textContent(),'Smart basket');assert.equal(await p.locator('[data-tab=basket] span').textContent(),'Basket');
+await p.locator('#appLang').selectOption('en');assert.equal(await p.locator('#basketPage h1').textContent(),'Smart basket');assert.equal(await p.locator('[data-tab=basket] span').textContent(),'Basket');assert.equal(await p.locator('#basketCount').textContent(),'Items: 2 · Packs: 3');
 await p.reload({waitUntil:'load'});await p.locator('#basketItems .basket-item').first().waitFor();
 assert.equal(await p.locator('#basketItems .basket-item').count(),2);assert.equal(await p.locator('#basketItems output').first().textContent(),'2');assert.equal(await completeRows.first().getAttribute('data-cents'),'7900');
 await p.locator('#basketCity').selectOption('lviv');assert.equal(await p.locator('#basketStores .basket-store').count(),0,'changing city invalidates all old snapshots');
+await p.locator('#basketScan').click();assert.equal(await p.locator('#liveCity').inputValue(),'lviv','new basket scan uses chosen city');assert.equal(await p.locator('#barcode').inputValue(),'');await p.locator('[data-tab=basket]').click();assert.equal(await p.locator('#basketItems .basket-item').count(),2,'starting scan never clears basket');
 await p.locator('#refreshBasket').click();await p.waitForFunction(()=>document.getElementById('refreshBasket').disabled===false);
 assert.equal(await completeRows.count(),2);
 basketFail=true;await p.locator('#refreshBasket').click();await p.waitForFunction(()=>document.getElementById('refreshBasket').disabled===false);
@@ -139,7 +155,7 @@ if(name==='14'||name==='14-landscape')await p.screenshot({path:path.join(out,'ba
 await p.locator('#basketItems .basket-delete').last().click();assert.equal(await p.locator('#basketItems .basket-item').count(),1);
 await p.locator('#clearBasket').click();assert.equal(await p.locator('#basketItems .basket-item').count(),0);assert.equal(await p.locator('#basketStores .basket-store').count(),0);await p.reload({waitUntil:'load'});assert.equal(await p.locator('#basketItems .basket-item').count(),0);
 
-assert.deepEqual(errors,[]);count++;console.log('PASS',engine,name,lang,'barcode, 23 fixture offers, identity, history, OCR cancellation, camera denial, language, layout, basket totals, missing and stale prices, persistence');
+assert.deepEqual(errors,[]);count++;console.log('PASS',engine,name,lang,'barcode, 23 fixture offers, identity, history, OCR cancellation, camera denial, language, layout, basket totals, missing and stale prices, persistence, one-confirm fresh scan');
 }finally{await c.close();}
 }
 }finally{await browser.close();}

@@ -383,7 +383,7 @@ function basketTotals(items,city){
 function renderBasket(){
  const items=basket.items,list=$('basketItems'),results=$('basketStores');list.replaceChildren();results.replaceChildren();
  $('basketCity').value=basket.city;$('clearBasket').disabled=!items.length;$('refreshBasket').disabled=!items.length||!!basketController;
- uiText($('basketCount'),items.length+' видов · '+items.reduce((s,x)=>s+x.count,0)+' уп.');
+ uiText($('basketCount'),'Позиций: '+items.length+' · Упаковок: '+items.reduce((s,x)=>s+x.count,0));
  if(!items.length)list.append(el('p','status neutral','Корзина пуста. Добавьте товар из точных результатов каталога.'));
  for(const item of items){
   const row=el('article','basket-item'),copy=el('div');copy.append(el('strong','',item.title,true));copy.append(el('small','',item.pack||'—',true));
@@ -429,7 +429,7 @@ async function refreshBasket(){
  if(c.signal.aborted||basketController!==c)return;
  basketController=null;basketMessage=limited?'Источник ограничил запросы. Повторите позже.':failed?'Некоторые цены недоступны. Частичные суммы не участвуют в выборе лучшей корзины.':'Цены корзины обновлены.';basketMessageKind=limited||failed?'warn':'good';saveBasket();renderBasket();
 }
-$('basketScan').onclick=()=>switchTab('scan');
+$('basketScan').onclick=()=>resetScanDraft(true);
 $('clearBasket').onclick=()=>{if(!basket.items.length||!confirm(tr('Удалить все товары из корзины?')))return;abortBasket();basket.items=[];basketMessage='';saveBasket();renderBasket();renderLive();};
 $('basketCity').onchange=()=>{abortBasket();basket.city=val('basketCity');for(const item of basket.items)item.snapshot=null;basketMessage='Город выбран. Обновите цены корзины.';basketMessageKind='neutral';saveBasket();renderBasket();};
 $('refreshBasket').onclick=refreshBasket;
@@ -459,7 +459,18 @@ $('offerForm').onsubmit=e=>{e.preventDefault();const o=readOfferInputs(),shelf=m
 $('saveScan').onclick=()=>{const title=searchQuery();if(!title){setStatus('lookupStatus','Укажите товар перед сохранением.','warn');return;}const items=readStorage(HISTORY,[]);items.unshift({id:Date.now().toString(36),title,fields:current(),date:today(),state:{...state,observations:[],observationStatus:''}});if(writeStorage(HISTORY,items.slice(0,60))){uiText($('saveScan'), 'Сохранено ✓');setTimeout(()=>uiText($('saveScan'), 'Сохранить проверку'),1800);}else setStatus('lookupStatus','Не удалось сохранить проверку: локальная память недоступна.','warn');};
 $('clearHistory').onclick=()=>{if(confirm(tr('Удалить всю историю проверок с этого устройства?'))){writeStorage(HISTORY,[]);renderHistory();}};
 $('newScan').onclick=()=>switchTab('scan');
-$('resetScan').onclick=()=>{if(searchQuery()&&!confirm(tr('Начать новую проверку? Несохранённый черновик будет очищен.')))return;stopCamera();if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();$('removePhoto').click();state={product:null,code:'',catalogId:'',identityOnly:false,metadataExcluded:false,observations:[],offers:[],observationStatus:'',lookupStatus:'',lookupKind:'neutral'};for(const k of ids)$(k).value=k==='unit'?'g':k==='liveCity'?'kyiv':'';$('offerForm').reset();$('offerUnit').value='g';renderProduct();setStatus('lookupStatus','Нет штрихкода? Укажите название и фасовку вручную.');$('offerStatus').hidden=true;renderAll();saveDraft();switchTab('scan');};
+function hasExtraDraft(){return !!(activePhotoFile||photoUrl||photoBusy||activeWorker||stream||val('ocrText')||photoSuggestions.length||extraPhotoSuggestions.length||val('shelfPrice')||state.offers.length||['offerStore','offerName','offerPrice','offerDelivery','offerQuantity','offerUrl'].some(k=>val(k))||val('offerKind')!=='exact'||val('offerUnit')!==val('unit')||$('offerConfirmed').checked);}
+function hasScanDraft(){return hasExtraDraft()||!!state.product||ids.some(k=>k!=='unit'&&k!=='liveCity'&&!!val(k));}
+function basketContainsCleanDraft(){
+ if(hasExtraDraft()||!state.product||!liveData?.exact||val('category')!==String(state.product.category||'')||val('quantity')!==String(state.product.quantity||'')||val('unit')!==String(state.product.unit||''))return false;
+ const currentPack=mass(val('quantity'),val('unit'));
+ return (liveData.products||[]).some(prod=>{const p=basketIdentity(prod),source=mass(p?.quantity,p?.unit),samePack=!!currentPack&&!!source&&currentPack.kind===source.kind&&Math.abs(currentPack.base-source.base)<.00001;const id=basketEligible(prod,liveData,samePack);return id&&basket.items.some(item=>basketMatch(item,id)&&basketIdentityCompatible(item,id));});
+}
+function resetScanDraft(fromBasket=false){
+ if(hasScanDraft()&&!(fromBasket&&basketContainsCleanDraft())&&!confirm(tr('Начать новую проверку? Несохранённый черновик будет очищен.')))return false;
+ stopCamera();if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();$('removePhoto').click();state={product:null,code:'',catalogId:'',identityOnly:false,metadataExcluded:false,observations:[],offers:[],observationStatus:'',lookupStatus:'',lookupKind:'neutral'};for(const k of ids)$(k).value=k==='unit'?'g':k==='liveCity'?(fromBasket?basket.city:'kyiv'):'';$('offerForm').reset();$('offerUnit').value='g';renderProduct();setStatus('lookupStatus','Нет штрихкода? Укажите название и фасовку вручную.');setStatus('scanStatus','Фото остаётся на устройстве. Поиск отправляет только выделенное название или код товара.');$('offerStatus').hidden=true;renderAll();saveDraft();switchTab('scan');return true;
+}
+$('resetScan').onclick=()=>resetScanDraft();
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));window.addEventListener('hashchange',()=>switchTab(location.hash.slice(1)));document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCamera();});
 const draft=readStorage(KEY,null);if(draft&&draft.fields&&draft.state){setFields(draft.fields);state={...state,...draft.state,observations:[],observationStatus:''};renderProduct();if(state.lookupStatus)setStatus('lookupStatus',state.lookupStatus,state.lookupKind);if(state.identityOnly)liveStatus=state.metadataExcluded?'Карточка распознана. Проверенных цен по этой категории в Pereplata нет.':'Карточка распознана. Для актуальных цен нажмите «Сравнить цены».';}
 $('offerUnit').value=val('unit');renderAll();switchTab(location.hash.slice(1)||'scan');

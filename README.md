@@ -35,3 +35,6 @@ Manual offers are bound to the checked product identity and pack; old or edited 
 
 ### 0.12 — Smart basket
 Add an exact, unedited, confirmed catalogue pack from the price results. The basket counts packs, retains product identity and city locally, and compares each chain’s sum only using current-day exact catalogue prices. Different-city and old snapshots are excluded; failed refreshes invalidate older snapshots. Incomplete totals are shown separately with missing products and cannot rank as the best complete basket. Amounts exclude delivery; promotion terms, stock and checkout prices remain unconfirmed. Refresh deliberately requests each product identifier and city through the existing Pereplata adapter. No photo or account is required; the basket can be cleared independently from scan history.
+
+### 0.13 — Basket navigation polish
+Basket counts use short, localized labels. “Add another item” starts a fresh scan in the basket city; an unchanged exact item already represented in the basket needs no additional prompt. Any unrelated or edited draft, photo, manually entered shelf price or offer still requires confirmation before clearing; cancelling preserves the draft and basket. The basket itself is never cleared by starting a new scan.
