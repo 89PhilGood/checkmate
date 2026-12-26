@@ -225,7 +225,31 @@ async function startCamera(){if(photoBusy){stopPhotoWork();if(lookupAbort)lookup
 }
 async function timedRecognition(worker,canvas,ms){let timer;try{return await Promise.race([worker.recognize(canvas),new Promise((_,reject)=>{timer=setTimeout(()=>{worker._cmTimedOut=true;worker.terminate().catch(()=>{});reject(Error('OCR timeout'));},ms);})]);}finally{clearTimeout(timer);}}
 function loadTesseract(){if(window.Tesseract)return Promise.resolve(window.Tesseract);if(ocrPromise)return ocrPromise;ocrPromise=new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='./vendor/tesseract.min.js';s.onload=()=>resolve(window.Tesseract);s.onerror=()=>{ocrPromise=null;reject(Error('OCR недоступен'));};document.head.append(s);});return ocrPromise;}
-function ocrCandidates(text){const explicit=new Set(),plain=new Set();for(const line of String(text).split(/\r?\n/)){for(const m of line.matchAll(/(?:ціна|цена|price)?\s*(\d{1,6}(?:[.,]\d{2})?)\s*(?:₴|грн|uah)(?![\p{L}])/giu)){const x=n(m[1]);if(x!==null&&x>0)explicit.add(x);}if(!parsePack(line)&&!/%|https?:|barcode|штрихкод|\d{4}-\d/.test(line)){const m=line.match(/^\s*(?:ціна|цена|price)?\s*(\d{1,6}[.,]\d{2})\s*$/iu);if(m){const x=n(m[1]);if(x!==null&&x>0)plain.add(x);}}}return [...(explicit.size?explicit:plain)].slice(0,10);}
+function ocrCandidates(text){
+ const explicit=new Set(),plain=new Set();
+ // OCR can split a thousands group with normal, nonbreaking or narrow spaces.
+ // Consume the entire numeric token before validating: never take a suffix of
+ // a malformed amount, barcode or a value with too many decimal digits.
+ const amount=String.raw`\d(?:[\d \t\u00a0\u202f]*\d)?(?:[.,]\d+)?`;
+ const currency=String.raw`(?:₴|грн\.?|uah)(?![\p{L}\p{N}])`;
+ const boundary=String.raw`(?:^|[^\p{L}\p{N}.,])`;
+ const gap=String.raw`[ \t\u00a0\u202f]*`;
+ const suffix=new RegExp(boundary+'('+amount+')'+gap+currency,'giu');
+ const prefix=new RegExp(boundary+'(?:₴|грн\\.?|uah)(?![\\p{L}])'+gap+'('+amount+')(?![\\p{L}\\p{N}.,])','giu');
+ const validAmount=raw=>{
+  const value=raw.trim();
+  if(!/^(?:\d{1,6}|\d{1,3}(?:[ \t\u00a0\u202f]\d{3}){1,2})(?:[.,]\d{2})?$/.test(value))return null;
+  const x=n(value);return x!==null&&x>0&&x<1000000?x:null;
+ };
+ for(const line of String(text).split(/\r?\n/)){
+  for(const pattern of [suffix,prefix])for(const m of line.matchAll(pattern)){const x=validAmount(m[1]);if(x!==null)explicit.add(x);}
+  if(!parsePack(line)&&!/%|https?:|barcode|штрихкод|\d{4}-\d/i.test(line)){
+   const m=line.match(new RegExp('^\\s*(?:ціна|цена|price)?\\s*('+amount+')\\s*$','iu'));
+   if(m&&/[.,]\d{2}$/.test(m[1])){const x=validAmount(m[1]);if(x!==null)plain.add(x);}
+  }
+ }
+ return [...(explicit.size?explicit:plain)].slice(0,10);
+}
 function ocrCode(text){for(const match of String(text).matchAll(/(?:\d[ \t-]*){8,14}/g)){let v=normalizeBarcode(match[0]);if(v)return v;}return null;}
 const genericWord=/^(soap|milk|shampoo|toothpaste|pink|grapefruit|liquid|water|juice|drink|gel|cream|fresh|natural|organic|original|classic|premium|quality|product|men|women|new|deep|shower|zero|light|max|ultra|freshness|dental|care|sensitive|original|double|distilled|blended|scotch|whisky|whiskey|мило|мыло|молоко|рідке|жидкое|вода|сік|сок|напій|напиток|грейпфрут|шампунь|гель|крем|олія|масло|соняшникова|подсолнечное|рафінована|рафинированное|газована|газированная|сильногазована|негазована|натуральна|освіжаючий|освіжаюча|ціна|цена|price|новинка|натуральний|натуральный)$/iu;
 const shortGlue=/^(of|the|and|in|with|for|de|la|le|by|на|для|з|із|с|та|и|і|без)$/iu;

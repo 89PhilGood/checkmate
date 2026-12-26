@@ -29,6 +29,21 @@ if(u.hostname==='world.openfoodfacts.org'&&u.pathname.includes('/product/'))retu
 return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{hits:[],products:[]}});
 });
 await p.goto(base,{waitUntil:'load'});
+const amounts=await p.evaluate(()=>[
+ ocrCandidates('1 299,00 грн'),
+ ocrCandidates('₴ 2\u202f499.50\n₴499.00'),
+ ocrCandidates('1\u00a0234,25 UAH'),
+ ocrCandidates('1234567 грн\n99,999 грн\n12 34 грн\n500 г\n20%'),
+ ocrCandidates('ціна 129,50 грн\n79,99 грн'),
+ ocrCandidates('PRODUCT 200 г\n1 299,00')
+]);
+assert.deepEqual(amounts,[[1299],[2499.5,499],[1234.25],[],[129.5,79.99],[1299]],'OCR must preserve thousands and reject malformed price tokens');
+await p.evaluate(()=>applyPhotoFields('TEST PRODUCT\n200 г\n1 299,50 грн'));
+assert.equal(await p.locator('#shelfPrice').inputValue(),'1299.5','OCR price applied to existing UI');
+assert.equal(await p.locator('#quantity').inputValue(),'200');
+assert.equal(await p.locator('#priceChoices button').count(),1);
+await p.locator('#resetScan').click();
+
 await p.locator('#startCamera').click();await p.waitForFunction(()=>document.getElementById('scanStatus').className.includes('warn'));
 assert.equal(await p.locator('#liveScanner').isHidden(),true);
 await p.locator('#barcode').fill('3017620422004');await p.locator('#barcodeForm button').click();assert.equal(priceCalls,0);
