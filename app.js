@@ -149,25 +149,33 @@ function renderMarketplace(){
  const box=$('marketResults');box.replaceChildren();
  if(!marketData)return;
  const meta=el('p','subnote',marketData.cached?'Результат из недавнего кэша.':'Цены получены от маркетплейсов.');
- const observed=Date.parse(marketData.checkedAt);if(Number.isFinite(observed))meta.append(document.createTextNode(' · '+new Date(observed).toLocaleString(undefined,{dateStyle:'short',timeStyle:'short'})));
+ const observed=Date.parse(marketData.checkedAt);if(Number.isFinite(observed))meta.append(document.createTextNode(' · '+new Date(observed).toLocaleString(CM_I18N.numberLocale(),{dateStyle:'short',timeStyle:'short'})));
  if(marketData.sourceStatus?.some(x=>x.upstreamCached))meta.append(document.createTextNode(' · '+tr('Часть данных из кэша источника')));
  if(marketData.partial)meta.append(document.createTextNode(' · '+tr('Доступен не весь поиск')));
  box.append(meta);
  const wanted=(()=>{const p=requestedPack(marketName);return mass(p?.quantity,p?.unit);})();
  const rank=row=>{const p=sourcePack(row.title),m=mass(p?.quantity,p?.unit);return !wanted||!m?1:m.kind===wanted.kind&&Math.abs(m.base-wanted.base)<.001?2:0};
- const rows=(marketData.offers||[]).filter(row=>marketCandidate(row,marketName)).sort((a,b)=>rank(b)-rank(a)||Number(b.available===true)-Number(a.available===true)||titleScore(b.title,marketName)-titleScore(a.title,marketName)).slice(0,12);
+ const ranked=(marketData.offers||[]).filter(row=>marketCandidate(row,marketName)).sort((a,b)=>rank(b)-rank(a)||Number(b.available===true)-Number(a.available===true)||titleScore(b.title,marketName)-titleScore(a.title,marketName));
+ const rows=ranked.slice(0,12);
+ // Keep at least one eligible candidate from each source visible, even if others have many stock-confirmed rows.
+ for(const source of ['prom','rozetka','hotline'])if(!rows.some(x=>x.market===source)){
+  const candidate=ranked.find(x=>x.market===source);
+  if(candidate){const replace=(()=>{for(let i=rows.length-1;i>=0;i--)if(rows.filter(y=>y.market===rows[i].market).length>1)return i;return -1})()
+   if(rows.length<12)rows.push(candidate);else if(replace>=0)rows[replace]=candidate;}
+ }
+ rows.sort((a,b)=>ranked.indexOf(a)-ranked.indexOf(b));
  if(!rows.length){box.append(el('p','subnote','Подходящих вариантов не найдено. Уточните название или проверьте ссылки ниже.'));return;}
  for(const row of rows){
   const card=el('article','live-result market-candidate');card.append(el('h4','',row.title,true));
   const info=el('div','market-row'),seller=el('div','');seller.append(el('strong','',row.market==='prom'?'Prom.ua':row.market==='hotline'?'Hotline.ua':'Rozetka',true));if(row.seller)seller.append(el('small','',row.seller,true));
-  const price=el('div','market-price'+(row.available===true?'':' market-unavailable'));price.append(el('strong','', (row.from?tr('От '):'')+money(row.price),true));price.append(el('small','',row.available===true?'В наличии у продавца':row.available===false?'Нет в наличии':'Наличие у продавца не подтверждено'));
+  const price=el('div','market-price'+(row.available===true?'':' market-unavailable'));price.append(el('strong','', (row.from?tr('От')+' ':'')+money(row.price),true));price.append(el('small','',row.available===true?'В наличии у продавца':row.available===false?'Нет в наличии':'Наличие у продавца не подтверждено'));
   info.append(seller,price);card.append(info);
   const tag=rank(row)===2?'Фасовка совпадает · проверьте бренд и вариант':rank(row)===0?'Другая фасовка · не тот же товар':'Проверьте фасовку и вариант';
   card.append(el('div','candidate-match '+(rank(row)===0?'different':''),tag));
-  if(row.market==='hotline'){card.append(el('p','subnote','Минимальная цена сравнения магазинов. Наличие и доставка не подтверждены.'));if(Number.isInteger(row.offersCount)&&row.offersCount>0)card.append(el('p','subnote',tr('Предложений: ')+row.offersCount,true));}
+  if(row.market==='hotline'){card.append(el('p','subnote','Минимальная цена сравнения магазинов. Наличие и доставка не подтверждены.'));if(Number.isInteger(row.offersCount)&&row.offersCount>0)card.append(el('p','subnote',tr('Предложений:')+' '+row.offersCount,true));}
   else if(row.from)card.append(el('p','subnote','Цена «от», зависит от условий продавца.'));
-  if(row.condition&&row.condition!=='new'){const condition=row.condition==='used'?'Б/у':row.condition==='refurbished'?'Восстановленный товар':row.condition;card.append(el('p','subnote',tr('Состояние: ')+tr(condition),true));}
-  const fetched=Date.parse(row.fetchedAt);if(Number.isFinite(fetched))card.append(el('p','subnote',tr('Данные источника: ')+new Date(fetched).toLocaleString(undefined,{dateStyle:'short',timeStyle:'short'}),true));
+  if(row.condition&&row.condition!=='new'){const condition=row.condition==='used'?'Б/у':row.condition==='refurbished'?'Восстановленный товар':row.condition;card.append(el('p','subnote',tr('Состояние:')+' '+tr(condition),true));}
+  const fetched=Date.parse(row.fetchedAt);if(Number.isFinite(fetched))card.append(el('p','subnote',tr('Данные источника:')+' '+new Date(fetched).toLocaleString(CM_I18N.numberLocale(),{dateStyle:'short',timeStyle:'short'}),true));
   card.append(sourceLink(row.market==='hotline'?'Сравнить предложения магазинов':'Открыть предложение продавца',safeMarketLink(row),'inline-link'));box.append(card);
  }
 }
