@@ -43,18 +43,32 @@ if(engine==='chromium'){
   assert.ok(bright.assessment.name.includes('МАЙСТЕР'),JSON.stringify(bright));
   assert.ok(bright.assessment.pack&&bright.assessment.pack.unit==='g'&&bright.assessment.pack.quantity===900,JSON.stringify(bright));
   console.log('PASS real bundled Tesseract OCR, rotated light Cyrillic label, grams and reflection',JSON.stringify(bright));
+  const curved=await page.evaluate(async()=>{
+   const canvas=document.createElement('canvas');canvas.width=720;canvas.height=920;const c=canvas.getContext('2d');
+   c.fillStyle='#b38758';c.fillRect(0,0,720,920);const g=c.createLinearGradient(230,0,490,0);g.addColorStop(0,'#678bab');g.addColorStop(.5,'#f0f4f7');g.addColorStop(1,'#6392b8');c.fillStyle=g;c.beginPath();c.roundRect(230,130,260,660,80);c.fill();
+   c.fillStyle='#162e58';c.textAlign='center';c.font='italic bold 42px Georgia';c.fillText('novaflair',360,350);c.font='bold 48px Arial';c.fillText('AIR',360,440);c.fillText('MIST',360,500);c.font='32px Arial';c.fillText('COTTON',360,560);
+   c.fillStyle='#a4aab1';for(let i=0;i<35;i++){c.fillRect(260+(i%7)*28,650+Math.floor(i/7)*17,14,5)}
+   const engine=await loadTesseract();const worker=await engine.createWorker(['eng','ukr','rus'],1,{workerPath:new URL('./vendor/worker.min.js',location.href).href,corePath:new URL('./vendor/tesseract-core-lstm.wasm.js',location.href).href,langPath:new URL('./vendor/lang',location.href).href,workerBlobURL:false});
+   try{const readings=[];for(const [source,mode] of [[upscaleLabel(cropCanvas(canvas,.31,.28,.38,.38)),11],[enhanceCanvas(upscaleLabel(cropCanvas(canvas,.30,.28,.40,.39))),6]]){await worker.setParameters({tessedit_pageseg_mode:mode});const r=await timedRecognition(worker,source,25000,true);readings.push({text:r.data.text,confidence:r.data.confidence,words:localOCRWords(r.data.tsv)});}
+   return{readings,assessment:assessPhotoReadings(readings)};}finally{await worker.terminate();}
+  });
+  assert.ok(curved.readings.every(r=>r.words.some(w=>w.word.toLowerCase()==='novaflair'&&w.confidence>=82)),JSON.stringify(curved));
+  assert.equal(curved.assessment.brand.toLowerCase(),'novaflair',JSON.stringify(curved));
+  assert.equal(curved.assessment.pack,null);assert.equal(curved.assessment.code,null);
+  console.log('PASS bundled OCR lower-case logo on a synthetic glossy bottle, correct brand not generic MIST',JSON.stringify(curved.assessment));
+
 
  }finally{await ctx.close()}
 }
 for(const [name,width,height,ua,lang] of profiles){
-const c=await browser.newContext({viewport:{width,height},...(ua?{userAgent:ua}:{}),isMobile:!!ua,hasTouch:!!ua,deviceScaleFactor:1,serviceWorkers:'block',reducedMotion:'reduce'}),p=await c.newPage(),errors=[];let priceCalls=0,basketFail=false,basketConflict=false,dialogChoice='accept',dialogs=0,pauseBasketOther=false,releaseBasketOther=null;
+const c=await browser.newContext({viewport:{width,height},...(ua?{userAgent:ua}:{}),isMobile:!!ua,hasTouch:!!ua,deviceScaleFactor:1,serviceWorkers:'block',reducedMotion:'reduce'}),p=await c.newPage(),errors=[];let priceCalls=0,basketFail=false,requestedNames=[],basketConflict=false,dialogChoice='accept',dialogs=0,pauseBasketOther=false,releaseBasketOther=null;
 try{
 p.on('pageerror',e=>errors.push(e.message));p.on('dialog',d=>{dialogs++;return dialogChoice==='dismiss'?d.dismiss():d.accept();});
 await p.addInitScript(lang=>{if(!localStorage.getItem('checkmate.locale.v1'))localStorage.setItem('checkmate.locale.v1',lang);Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:()=>Promise.reject(new DOMException('denied','NotAllowedError'))}});window.BarcodeDetector=class{async detect(){return []}};window.Tesseract={async createWorker(){return {async setParameters(){},async recognize(){window.__recognitionStarted=true;await new Promise(r=>setTimeout(r,window.__cmOCRFixture?30:900));const sample=window.__cmOCRFixture?.shift();return {data:sample||{text:'OLD PHOTO PRODUCT 200 g',confidence:99}};},async terminate(){}}}};},lang);
 await p.route('**/*',async r=>{
 const u=new URL(r.request().url());
 if(u.protocol==='blob:'||u.protocol==='data:')return r.continue(); // Local preview bytes; not a provider request.
-if(u.pathname==='/api/live-prices'){priceCalls++;const requested=u.searchParams.get('code');if(pauseBasketOther&&requested===other)await new Promise(resolve=>releaseBasketOther=resolve);if(basketFail&&requested===other)return r.fulfill({status:503,body:'unavailable'});return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{products:requested===code?[wrong,basketConflict?{...exact,title:'Test Product 200 г'}:exact]:requested===other?[second]:[],isToday:true,updated:'26 грудня 2026',city:'Київ',source:'Pereplata',currency:'UAH'}});}
+if(u.pathname==='/api/live-prices'){priceCalls++;const requested=u.searchParams.get('code'),q=u.searchParams.get('q');if(q){requestedNames.push(q);if(/novaflair/i.test(q)){const matching={title:'Novaflair Cotton Mist 200 мл',brand:'Novaflair',productId:'125',link:'https://pereplata.com.ua/product/125',offers:[{store:'Fixture 1',price:20}]};const unrelated={...matching,brand:'Glade',title:'Glade Cotton Mist 200 мл',productId:'126'};return r.fulfill({json:{products:u.searchParams.get('city')==='all'?[unrelated,matching]:[unrelated],isToday:true,updated:'26 грудня 2026',city:u.searchParams.get('city')==='all'?'Україна':'Київ',source:'Pereplata',currency:'UAH'}});}}if(pauseBasketOther&&requested===other)await new Promise(resolve=>releaseBasketOther=resolve);if(basketFail&&requested===other)return r.fulfill({status:503,body:'unavailable'});return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{products:requested===code?[wrong,basketConflict?{...exact,title:'Test Product 200 г'}:exact]:requested===other?[second]:[],isToday:true,updated:'26 грудня 2026',city:'Київ',source:'Pereplata',currency:'UAH'}});}
 if(r.request().url().startsWith(base))return r.continue();
 if(u.hostname==='prices.openfoodfacts.org')return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{items:[]}});
 if(u.hostname==='world.openfoodfacts.org'&&u.pathname.includes('/product/'))return r.fulfill({headers:{'access-control-allow-origin':'*'},json:u.pathname.endsWith(code)?{status:1,product:basketConflict?{...facts,quantity:'200 г',product_quantity:200}:facts}:{status:0}});
@@ -133,6 +147,25 @@ if(ua)await p.locator('#previewImage').tap();else await p.locator('#previewImage
 try{await p.waitForFunction(()=>photoZoom&&!photoBusy,null,{timeout:12000});}catch(e){throw Error('Photo focus failed '+JSON.stringify(await p.evaluate(()=>({zoom:photoZoom,busy:photoBusy,status:document.getElementById('scanStatus').textContent,preview:document.getElementById('previewImage').getBoundingClientRect().toJSON(),natural:[document.getElementById('previewImage').naturalWidth,document.getElementById('previewImage').naturalHeight]}))),{cause:e});}
 assert.equal(await p.locator('#productName').inputValue(),'');assert.ok(await p.locator('#nameChoices button').count()>0);assert.equal(priceCalls,beforeOCR,'name confirmation occurs before network lookup');
 await p.evaluate(()=>{window.__cmOCRFixture=null;window.__recognitionStarted=false;});await p.locator('#resetScan').click();
+// Noisy generic label, two confident logo crops; wrong brands cannot be returned as prices.
+await p.evaluate(()=>{const rows=words=>['level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext',...words.map(([w,c],i)=>'5\t1\t1\t1\t1\t'+(i+1)+'\t10\t10\t40\t20\t'+c+'\t'+w)].join('\n');
+ window.__cmOCRFixture=[{text:'AIR\nCOTTON\n357 г',confidence:53,tsv:rows([['AIR',96],['COTTON',96]])},{text:'novaflair\nAIR',confidence:57,tsv:rows([['novaflair',90],['AIR',95]])},{text:'novaflair\nMIST',confidence:71,tsv:rows([['novaflair',86],['MIST',96]])}];
+});
+await p.locator('#galleryFile').setInputFiles({name:'synthetic-bottle.png',mimeType:'image/png',buffer:png});
+await p.waitForFunction(()=>!photoBusy&&document.getElementById('detectedName').textContent.toLowerCase().includes('novaflair'));
+assert.ok((await p.locator('#productName').inputValue()).toLowerCase().includes('novaflair'));
+assert.equal(await p.locator('#quantity').inputValue(),'');
+assert.ok(requestedNames.some(q=>/novaflair/i.test(q)));
+assert.equal(await p.locator('#liveResults .live-candidate').count(),0,'unrelated brand from source suppressed');
+assert.ok(await p.locator('#catalogFallback').isVisible());
+assert.ok(await p.locator('#quickStores a').count()>=4);
+await p.locator('#liveResults button').first().click();
+await p.waitForFunction(()=>document.querySelector('#liveResults .live-candidate')?.textContent.includes('Novaflair'));
+assert.equal(await p.locator('#liveCity').inputValue(),'all');
+assert.equal(await p.locator('#liveResults .live-candidate').count(),1);
+assert.equal(await p.locator('#liveResults .live-offer').count(),0,'candidate requires confirmation, no wrong exact store price');
+await p.evaluate(()=>{window.__cmOCRFixture=null;window.__recognitionStarted=false;});await p.locator('#resetScan').click();
+
 await p.locator('#galleryFile').setInputFiles({name:'synthetic.png',mimeType:'image/png',buffer:png});
 await p.locator('#imagePreview').waitFor();
 await p.waitForFunction(()=>window.__recognitionStarted===true,{},{timeout:10000});

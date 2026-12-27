@@ -4,8 +4,8 @@ import vm from 'node:vm';
 import {validGTIN,parsePereplata,CITIES} from '../backend/pereplata.mjs';
 const a=fs.readFileSync('index.html','utf8'),b=fs.readFileSync('checkmate.html','utf8'),sw=fs.readFileSync('sw.js','utf8');
 assert.equal(a,b,'both entrypoints must be identical');
-for(const script of ['style.css','app.js','i18n.js']){assert.ok(a.includes(script+'?v=15'));assert.ok(sw.includes(script+'?v=15'))}
-assert.ok(sw.includes('checkmate-v15'));assert.ok(a.includes('id="basketPage"')&&a.includes('data-tab="basket"'));
+for(const script of ['style.css','app.js','i18n.js']){assert.ok(a.includes(script+'?v=16'));assert.ok(sw.includes(script+'?v=16'))}
+assert.ok(sw.includes('checkmate-v16'));assert.ok(a.includes('id="basketPage"')&&a.includes('data-tab="basket"'));
 assert.ok(validGTIN('3017620422003'));assert.ok(validGTIN('4006381333931'));assert.ok(!validGTIN('3017620422004'));assert.ok(!validGTIN('00000000'));
 assert.ok(CITIES.has('kyiv')&&CITIES.has('all'));
 const text='Джерело: Pereplata\nЦіни оновлено 26 грудня 2026 за Києвом. Мережі: всі.\n## Тестовий товар 100 г\nБренд: Test; штрихкод 3017620422003\nСторінка товару: https://pereplata.com.ua/product/123\n'+Array.from({length:23},(_,i)=>'- Мережа '+(i+1)+': '+(10+i)+',50 ₴').join('\n')+'\n## Інший товар 200 г\nБренд: Test; штрихкод 4006381333931\nСторінка товару: https://pereplata.com.ua/product/124\n- Мережа: 3 ₴';
@@ -33,3 +33,19 @@ assert.equal(conflict.pack,null);
 const medium=run(`assessPhotoReadings([{text:'AQUARISE Mineral Water\\n0,7 L',confidence:70}])`);
 assert.equal(medium.credible,true);assert.equal(medium.auto,false);assert.equal(medium.pack,null);
 console.log('PASS OCR confidence, cross-pass package consensus, decimal litres, ambiguous and noisy labels.');
+// Noisy curved packaging: a readable lower-case logo across distinct crops
+// outranks high-confidence generic words, without inventing a size or code.
+const partial=run(`assessPhotoReadings([
+ {text:'(5r)\\nAIR\\nCOTTON\\n357 г',confidence:53,words:[{word:'AIR',confidence:96},{word:'COTTON',confidence:96}]},
+ {text:'—\\nnovaflair\\n7 AIR',confidence:57,words:[{word:'novaflair',confidence:90},{word:'AIR',confidence:95}]},
+ {text:'novaflair\\nMIST',confidence:71,words:[{word:'novaflair',confidence:86},{word:'MIST',confidence:96}]}
+ ])`);
+assert.equal(partial.brand,'novaflair');assert.match(partial.name,/novaflair.*AIR.*COTTON.*MIST/i);
+assert.equal(partial.partial,true);assert.equal(partial.auto,true);assert.equal(partial.pack,null);assert.equal(partial.code,null);
+const genericOnly=run(`assessPhotoReadings([{text:'AIR MIST COTTON',confidence:95,words:[{word:'MIST',confidence:99}]},{text:'MIST COTTON',confidence:97,words:[{word:'MIST',confidence:99}]}])`);
+assert.equal(genericOnly.auto,false);assert.equal(genericOnly.name,'');
+const oneLogo=run(`assessPhotoReadings([{text:'novaflair AIR',confidence:50,words:[{word:'novaflair',confidence:99}]},{text:'AIR MIST COTTON',confidence:70,words:[{word:'AIR',confidence:95}]}])`);
+assert.equal(oneLogo.auto,false);
+const competing=run(`assessPhotoReadings([{text:'novaflair alphabrand',confidence:51,words:[{word:'novaflair',confidence:95},{word:'alphabrand',confidence:94}]},{text:'novaflair alphabrand',confidence:53,words:[{word:'novaflair',confidence:92},{word:'alphabrand',confidence:93}]}])`);
+assert.equal(competing.auto,false);assert.equal(competing.name,'');
+console.log('PASS lower-case logo consensus with local word confidences, generic-only rejection, competing identities, unknown pack.');
