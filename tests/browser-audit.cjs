@@ -168,7 +168,8 @@ assert.equal(await p.locator('#marketResults .live-offer').count(),0,'marketplac
 assert.ok(await p.locator('#marketResults a[href^="https://prom.ua/"]').count());
 const hotlineCard=p.locator('#marketResults .market-candidate').filter({has:p.locator('a[href^="https://hotline.ua/"]')});
 assert.equal(await hotlineCard.count(),1);
-assert.match(await hotlineCard.textContent(),new RegExp({ru:'От ',uk:'Від ',en:'From '}[lang]));
+const marketLocale=await p.evaluate(()=>CM_I18N.locale());assert.equal(marketLocale,await p.locator('#appLang').inputValue(),'price locale follows the active setting');
+assert.match(await hotlineCard.textContent(),new RegExp({ru:'От ',uk:'Від ',en:'From '}[marketLocale]));
 assert.match(await hotlineCard.textContent(),/(?:не подтверждено|не підтверджено|not confirmed)/i);
 assert.doesNotMatch(await hotlineCard.textContent(),/(?:Нет в наличии|Немає в наявності|Out of stock)/i);
 assert.ok(await p.evaluate(()=>{const b=document.getElementById('brand'),prior=b.value;b.value='';try{return marketCandidate({market:'hotline',title:'LG F2Y2HS5WE',brand:'LG',price:17500,currency:'UAH',link:'https://hotline.ua/ua/cat/lg-f2y2hs5we/'},'LG F2Y2HS5WE')&&!marketCandidate({market:'prom',title:'LG F2Y2NS3WE',brand:'LG',price:15000,currency:'UAH',link:'https://prom.ua/ua/p12345-wrong/'},'LG F2Y2HS5WE')&&marketCandidate({market:'hotline',title:'Apple iPhone 15 128GB',price:23000,currency:'UAH',link:'https://hotline.ua/ua/cat/iphone-15/'},'iPhone 15')&&!marketCandidate({market:'hotline',title:'iPhone 15 Silicone Case',price:500,currency:'UAH',link:'https://hotline.ua/ua/cat/iphone-case/'},'iPhone 15')&&!marketCandidate({market:'hotline',title:'iPhone 15 Pro Max 256GB',price:35000,currency:'UAH',link:'https://hotline.ua/ua/cat/iphone-15-pro-max/'},'iPhone 15')}finally{b.value=prior}}),'exact model token and phone category reject cheaper wrong products');

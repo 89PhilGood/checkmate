@@ -172,10 +172,10 @@ function renderMarketplace(){
   info.append(seller,price);card.append(info);
   const tag=rank(row)===2?'Фасовка совпадает · проверьте бренд и вариант':rank(row)===0?'Другая фасовка · не тот же товар':'Проверьте фасовку и вариант';
   card.append(el('div','candidate-match '+(rank(row)===0?'different':''),tag));
-  if(row.market==='hotline'){card.append(el('p','subnote','Минимальная цена сравнения магазинов. Наличие и доставка не подтверждены.'));if(Number.isInteger(row.offersCount)&&row.offersCount>0)card.append(el('p','subnote',tr('Предложений:')+' '+row.offersCount,true));}
+  if(row.market==='hotline'){card.append(el('p','subnote','Минимальная цена сравнения магазинов. Наличие и доставка не подтверждены.'));if(Number.isInteger(row.offersCount)&&row.offersCount>0)card.append(el('p','subnote',tr('Предложений:').trim()+' '+row.offersCount,true));}
   else if(row.from)card.append(el('p','subnote','Цена «от», зависит от условий продавца.'));
-  if(row.condition&&row.condition!=='new'){const condition=row.condition==='used'?'Б/у':row.condition==='refurbished'?'Восстановленный товар':row.condition;card.append(el('p','subnote',tr('Состояние:')+' '+tr(condition),true));}
-  const fetched=Date.parse(row.fetchedAt);if(Number.isFinite(fetched))card.append(el('p','subnote',tr('Данные источника:')+' '+new Date(fetched).toLocaleString(CM_I18N.numberLocale(),{dateStyle:'short',timeStyle:'short'}),true));
+  if(row.condition&&row.condition!=='new'){const condition=row.condition==='used'?'Б/у':row.condition==='refurbished'?'Восстановленный товар':row.condition;card.append(el('p','subnote',tr('Состояние:').trim()+' '+tr(condition),true));}
+  const fetched=Date.parse(row.fetchedAt);if(Number.isFinite(fetched))card.append(el('p','subnote',tr('Данные источника:').trim()+' '+new Date(fetched).toLocaleString(CM_I18N.numberLocale(),{dateStyle:'short',timeStyle:'short'}),true));
   card.append(sourceLink(row.market==='hotline'?'Сравнить предложения магазинов':'Открыть предложение продавца',safeMarketLink(row),'inline-link'));box.append(card);
  }
 }
