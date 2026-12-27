@@ -398,7 +398,8 @@ function addBasket(prod,data,samePack){
  const id=basketEligible(prod,data,samePack);if(!id)return false;
  const matching=basket.items.filter(x=>basketMatch(x,id)),item=matching[0];if(matching.length>1||(item&&!basketIdentityCompatible(item,id))){basketMessage='Товар в корзине имеет другую упаковку или идентификатор. Удалите старую позицию и проверьте товар заново.';basketMessageKind='warn';switchTab('basket');return false;}if(!item&&basket.items.length>=BASKET_LIMIT){basketMessage='В корзине не более 20 разных товаров.';basketMessageKind='warn';switchTab('basket');return false;}
  if(item&&item.count>=BASKET_QTY_LIMIT){basketMessage='Допустимо до 99 упаковок одного товара.';basketMessageKind='warn';switchTab('basket');return false;}
- abortBasket();if(!basket.items.length&&validBasketCity(data.requestedCity))basket.city=data.requestedCity;
+ // An independent verified scan must not cancel the queued price refresh.
+ if(!basket.items.length){abortBasket();if(validBasketCity(data.requestedCity))basket.city=data.requestedCity;}
  const snapshot=data.requestedCity===basket.city?basketSnapshot(data,prod,basket.city):null;
  if(item){item.count++;if(!item.barcode)item.barcode=id.barcode;if(!item.productId)item.productId=id.productId;if(snapshot)item.snapshot=snapshot;}else basket.items.push({...id,count:1,snapshot});
  basketMessage=data.requestedCity===basket.city?'Товар добавлен.':'Товар добавлен. Обновите цены для города корзины.';basketMessageKind='good';saveBasket();renderBasket();return true;
@@ -463,7 +464,7 @@ async function refreshBasket(){
   if(!c.signal.aborted){saveBasket();renderBasket();}
  }
  if(c.signal.aborted||basketController!==c)return;
- basketController=null;basketMessage=limited?'Источник ограничил запросы. Повторите позже.':failed?'Некоторые цены недоступны. Частичные суммы не участвуют в выборе лучшей корзины.':'Цены корзины обновлены.';basketMessageKind=limited||failed?'warn':'good';saveBasket();renderBasket();
+ basketController=null;const incomplete=basket.items.some(item=>!basketFresh(item.snapshot,city)||!item.snapshot.offers.length);basketMessage=limited?'Источник ограничил запросы. Повторите позже.':incomplete?'Некоторые цены недоступны. Частичные суммы не участвуют в выборе лучшей корзины.':'Цены корзины обновлены.';basketMessageKind=limited||incomplete?'warn':'good';saveBasket();renderBasket();
 }
 $('basketScan').onclick=()=>resetScanDraft(true);
 $('clearBasket').onclick=()=>{if(!basket.items.length||!confirm(tr('Удалить все товары из корзины?')))return;abortBasket();basket.items=[];basketMessage='';saveBasket();renderBasket();renderLive();};

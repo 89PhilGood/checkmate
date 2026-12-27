@@ -31,6 +31,19 @@ if(engine==='chromium'){
   assert.ok(actual.assessment.name.includes('AQUARISE'),JSON.stringify(actual));
   assert.ok(actual.assessment.pack&&actual.assessment.pack.unit==='l'&&actual.assessment.pack.quantity===.7,JSON.stringify(actual));
   console.log('PASS real bundled Tesseract OCR, dark label, brand and decimal litres without a camera or network provider');
+  const bright=await page.evaluate(async()=>{
+   const canvas=document.createElement('canvas');canvas.width=900;canvas.height=800;const c=canvas.getContext('2d');c.fillStyle='#d9dfce';c.fillRect(0,0,900,800);
+   c.save();c.translate(450,400);c.rotate(.045);c.fillStyle='#fffdf2';c.fillRect(-320,-280,640,560);c.fillStyle='#23492d';c.textAlign='center';c.font='bold 72px Arial';c.fillText('МАЙСТЕР',0,-120);c.font='48px Arial';c.fillText('Молоко',0,-10);c.font='bold 68px Arial';c.fillText('900 г',0,145);c.restore();
+   // A small deterministic reflection on a light label, outside its critical title/weight.
+   const sheen=c.createLinearGradient(0,0,900,800);sheen.addColorStop(0,'rgba(255,255,255,0)');sheen.addColorStop(.25,'rgba(255,255,255,.17)');sheen.addColorStop(.5,'rgba(255,255,255,0)');c.fillStyle=sheen;c.fillRect(0,0,900,800);
+   const engine=await loadTesseract();const worker=await engine.createWorker(['eng','ukr','rus'],1,{workerPath:new URL('./vendor/worker.min.js',location.href).href,corePath:new URL('./vendor/tesseract-core-lstm.wasm.js',location.href).href,langPath:new URL('./vendor/lang',location.href).href,workerBlobURL:false});
+   try{const started=performance.now();await worker.setParameters({tessedit_pageseg_mode:11});const a=await timedRecognition(worker,canvas,25000);await worker.setParameters({tessedit_pageseg_mode:6});const b=await timedRecognition(worker,enhanceCanvas(upscaleLabel(cropCanvas(canvas,.15,.14,.71,.70)),true),25000);const texts=[a,b].map(r=>({text:r.data.text,confidence:r.data.confidence}));return {texts,assessment:assessPhotoReadings(texts),elapsed:Math.round(performance.now()-started)};}finally{await worker.terminate();}
+  });
+  assert.ok(bright.texts.some(r=>/МАЙСТЕР/i.test(r.text)),JSON.stringify(bright));
+  assert.ok(bright.assessment.name.includes('МАЙСТЕР'),JSON.stringify(bright));
+  assert.ok(bright.assessment.pack&&bright.assessment.pack.unit==='g'&&bright.assessment.pack.quantity===900,JSON.stringify(bright));
+  console.log('PASS real bundled Tesseract OCR, rotated light Cyrillic label, grams and reflection',JSON.stringify(bright));
+
  }finally{await ctx.close()}
 }
 for(const [name,width,height,ua,lang] of profiles){
@@ -182,6 +195,24 @@ for(let i=0;i<100&&!releaseBasketOther;i++)await new Promise(r=>setTimeout(r,30)
 await p.locator('#basketItems .basket-item').first().locator('.basket-qty button').nth(1).click();assert.equal(await p.locator('#refreshBasket').isDisabled(),true,'quantity edit keeps refresh active');assert.equal(await p.locator('#basketItems output').first().textContent(),'3');
 pauseBasketOther=false;releaseBasketOther();await p.waitForFunction(()=>document.getElementById('refreshBasket').disabled===false);assert.equal(await completeRows.count(),2,'second response still completes');
 await p.locator('#basketItems .basket-item').first().locator('.basket-qty button').first().click();assert.equal(await completeRows.first().getAttribute('data-cents'),'7900');
+// While a basket refresh waits for a second product, independently scanning
+// the first exact product must not cancel the pending price request.
+pauseBasketOther=true;releaseBasketOther=null;await p.locator('#refreshBasket').click();
+for(let i=0;i<100&&!releaseBasketOther;i++)await new Promise(r=>setTimeout(r,30));assert.ok(releaseBasketOther,'second request remains pending');
+await p.locator('#basketScan').click();await p.locator('#barcode').fill(code);await p.locator('#barcodeForm button').click();await p.locator('#liveResults .basket-add').waitFor();await p.locator('#liveResults .basket-add').click();
+await p.locator('[data-tab=basket]').click();
+assert.equal(await p.locator('#refreshBasket').isDisabled(),true,'adding exact product must keep unrelated pending refresh active');
+assert.equal(await p.locator('#basketItems output').first().textContent(),'3');
+pauseBasketOther=false;releaseBasketOther();await p.waitForFunction(()=>document.getElementById('refreshBasket').disabled===false);
+assert.equal(await completeRows.count(),2,'second item prices complete after scan');
+await p.locator('#basketItems .basket-item').first().locator('.basket-qty button').first().click();assert.equal(await completeRows.first().getAttribute('data-cents'),'7900');
+// Removing a queued item while its request is pending never restores it.
+pauseBasketOther=true;releaseBasketOther=null;await p.locator('#refreshBasket').click();
+for(let i=0;i<100&&!releaseBasketOther;i++)await new Promise(r=>setTimeout(r,30));assert.ok(releaseBasketOther,'removal request pending');
+await p.locator('#basketItems .basket-delete').last().click();assert.equal(await p.locator('#basketItems .basket-item').count(),1);
+pauseBasketOther=false;releaseBasketOther();await p.waitForFunction(()=>document.getElementById('refreshBasket').disabled===false);assert.equal(await p.locator('#basketItems .basket-item').count(),1);
+assert.equal(await completeRows.count(),23,'remaining item yields complete catalogue offers');
+await p.locator('#basketScan').click();await p.locator('#barcode').fill(other);await p.locator('#barcodeForm button').click();await p.locator('#liveResults .basket-add').waitFor();await p.locator('#liveResults .basket-add').click();await p.locator('[data-tab=basket]').click();assert.equal(await p.locator('#basketItems .basket-item').count(),2);
 basketFail=true;await p.locator('#refreshBasket').click();await p.waitForFunction(()=>document.getElementById('refreshBasket').disabled===false);
 assert.equal(await completeRows.count(),0,'failed refresh may not preserve old complete totals');assert.equal(await p.locator('#basketStores .best').count(),0);assert.equal(await p.locator('#basketStores .live-best').count(),0);
 basketFail=false;await p.locator('#refreshBasket').click();await p.waitForFunction(()=>document.getElementById('refreshBasket').disabled===false);assert.equal(await completeRows.count(),2);
