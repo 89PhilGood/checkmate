@@ -61,13 +61,14 @@ if(engine==='chromium'){
  }finally{await ctx.close()}
 }
 for(const [name,width,height,ua,lang] of profiles){
-const c=await browser.newContext({viewport:{width,height},...(ua?{userAgent:ua}:{}),isMobile:!!ua,hasTouch:!!ua,deviceScaleFactor:1,serviceWorkers:'block',reducedMotion:'reduce'}),p=await c.newPage(),errors=[];let priceCalls=0,basketFail=false,requestedNames=[],basketConflict=false,dialogChoice='accept',dialogs=0,pauseBasketOther=false,releaseBasketOther=null;
+const c=await browser.newContext({viewport:{width,height},...(ua?{userAgent:ua}:{}),isMobile:!!ua,hasTouch:!!ua,deviceScaleFactor:1,serviceWorkers:'block',reducedMotion:'reduce'}),p=await c.newPage(),errors=[];let priceCalls=0,marketCalls=0,basketFail=false,requestedNames=[],basketConflict=false,dialogChoice='accept',dialogs=0,pauseBasketOther=false,releaseBasketOther=null;
 try{
 p.on('pageerror',e=>errors.push(e.message));p.on('dialog',d=>{dialogs++;return dialogChoice==='dismiss'?d.dismiss():d.accept();});
 await p.addInitScript(lang=>{if(!localStorage.getItem('checkmate.locale.v1'))localStorage.setItem('checkmate.locale.v1',lang);Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:()=>Promise.reject(new DOMException('denied','NotAllowedError'))}});window.BarcodeDetector=class{async detect(){return []}};window.Tesseract={async createWorker(){return {async setParameters(){},async recognize(){window.__recognitionStarted=true;await new Promise(r=>setTimeout(r,window.__cmOCRFixture?30:900));const sample=window.__cmOCRFixture?.shift();return {data:sample||{text:'OLD PHOTO PRODUCT 200 g',confidence:99}};},async terminate(){}}}};},lang);
 await p.route('**/*',async r=>{
 const u=new URL(r.request().url());
 if(u.protocol==='blob:'||u.protocol==='data:')return r.continue(); // Local preview bytes; not a provider request.
+if(u.pathname==='/api/marketplace-prices'){marketCalls++;const q=u.searchParams.get('q')||'';if(q.toLowerCase().includes('quota fixture'))return r.fulfill({status:429,json:{error:'free_limit_reached'}});const relevant=/novaflair/i.test(q);return r.fulfill({json:{offers:relevant?[{id:'12345',market:'prom',title:'Novaflair Air Mist Cotton 185 мл',brand:'Novaflair',seller:'Fixture seller',price:350,currency:'UAH',link:'https://prom.ua/ua/p12345-fixture.html',available:true,from:false},{id:'23456',market:'rozetka',title:'Novaflair Cotton 300 мл',brand:'Novaflair',seller:'Fixture seller',price:275,currency:'UAH',link:'https://rozetka.com.ua/ua/23456/p23456/',available:false,from:false},{id:'999',market:'prom',title:'Wrong brand Novaflair knock-off',brand:'Glade',seller:'Wrong',price:1,currency:'UAH',link:'https://prom.ua/ua/p999-wrong.html',available:true}]:[],checkedAt:'2026-12-27T05:26:58Z',cached:false,partial:false,sourceStatus:[{market:'prom',available:true,upstreamCached:false},{market:'rozetka',available:true,upstreamCached:false}]}});}
 if(u.pathname==='/api/live-prices'){priceCalls++;const requested=u.searchParams.get('code'),q=u.searchParams.get('q');if(q){requestedNames.push(q);if(/novaflair/i.test(q)){const matching={title:'Novaflair Cotton Mist 200 мл',brand:'Novaflair',productId:'125',link:'https://pereplata.com.ua/product/125',offers:[{store:'Fixture 1',price:20}]};const unrelated={...matching,brand:'Glade',title:'Glade Cotton Mist 200 мл',productId:'126'};return r.fulfill({json:{products:u.searchParams.get('city')==='all'?[unrelated,matching]:[unrelated],isToday:true,updated:'26 грудня 2026',city:u.searchParams.get('city')==='all'?'Україна':'Київ',source:'Pereplata',currency:'UAH'}});}}if(pauseBasketOther&&requested===other)await new Promise(resolve=>releaseBasketOther=resolve);if(basketFail&&requested===other)return r.fulfill({status:503,body:'unavailable'});return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{products:requested===code?[wrong,basketConflict?{...exact,title:'Test Product 200 г'}:exact]:requested===other?[second]:[],isToday:true,updated:'26 грудня 2026',city:'Київ',source:'Pereplata',currency:'UAH'}});}
 if(r.request().url().startsWith(base))return r.continue();
 if(u.hostname==='prices.openfoodfacts.org')return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{items:[]}});
@@ -107,7 +108,7 @@ await p.locator('#startCamera').click();await p.waitForFunction(()=>document.get
 assert.equal(await p.locator('#liveScanner').isHidden(),true);
 await p.locator('#barcode').fill('3017620422004');await p.locator('#barcodeForm button').click();assert.equal(priceCalls,0);
 await p.locator('#barcode').fill(code);await p.locator('#barcodeForm button').click();
-await p.locator('#liveResults .live-offer').first().waitFor();assert.equal(await p.locator('#liveResults .live-offer').count(),23);
+await p.locator('#liveResults .live-offer').first().waitFor();assert.equal(await p.locator('#liveResults .live-offer').count(),23);assert.equal(marketCalls,0,'complete free catalogue lookup does not consume marketplace credits');
 assert.equal(await p.locator('#liveResults').getByText('Wrong fixture',{exact:false}).count(),0);
 await p.waitForFunction(()=>document.getElementById('productName').value==='Test Product'&&!document.getElementById('productDetails').open);await p.locator('#productDetails summary').click();await p.locator('#productName').waitFor();
 assert.equal(await p.locator('#productName').inputValue(),'Test Product');
@@ -159,13 +160,30 @@ assert.ok(requestedNames.some(q=>/novaflair/i.test(q)));
 assert.equal(await p.locator('#liveResults .live-candidate').count(),0,'unrelated brand from source suppressed');
 assert.ok(await p.locator('#catalogFallback').isVisible());
 assert.ok(await p.locator('#quickStores a').count()>=4);
+await p.locator('#marketResults .market-candidate').first().waitFor();
+assert.equal(await p.locator('#marketResults .market-candidate').count(),2,'only matching brand listings, not unrelated low price');
+assert.match(await p.locator('#marketResults .market-candidate').first().textContent(),/185 мл/);
+assert.equal(await p.locator('#marketResults .market-unavailable').count(),1,'out-of-stock listing is not treated as available');
+assert.equal(await p.locator('#marketResults .live-offer').count(),0,'marketplace candidates are never passed to exact local price comparison');
+assert.ok(await p.locator('#marketResults a[href^="https://prom.ua/"]').count());
+const callsAfter=marketCalls;await p.locator('#marketRetry').click();await p.locator('#marketResults .market-candidate').first().waitFor();assert.equal(marketCalls,callsAfter,'cached repeat consumes zero new requests');
+
 await p.locator('#liveResults button').first().click();
 await p.waitForFunction(()=>document.querySelector('#liveResults .live-candidate')?.textContent.includes('Novaflair'));
 assert.equal(await p.locator('#liveCity').inputValue(),'all');
 assert.equal(await p.locator('#liveResults .live-candidate').count(),1);
 assert.equal(await p.locator('#liveResults .live-offer').count(),0,'candidate requires confirmation, no wrong exact store price');
+assert.equal(await p.locator('#marketPanel').isHidden(),true,'when suitable free catalogue candidate arrives, no marketplace charge');
 await p.evaluate(()=>{window.__cmOCRFixture=null;window.__recognitionStarted=false;});await p.locator('#resetScan').click();
 
+
+if(name==='14'&&engine==='chromium'){
+ await p.locator('#productDetails').evaluate(e=>{e.open=true});await p.locator('#productName').fill('quota fixture');await p.locator('#refreshLive').click();
+ await p.waitForFunction(()=>document.getElementById('marketStatus').className.includes('warn'));
+ assert.match(await p.locator('#marketStatus').textContent(),/(?:ліміт|лимит|limit)/i);
+ assert.ok(await p.locator('#catalogFallback').isVisible(),'free store fallback stays available when marketplace quota exhausted');
+ await p.locator('#resetScan').click();
+}
 await p.locator('#galleryFile').setInputFiles({name:'synthetic.png',mimeType:'image/png',buffer:png});
 await p.locator('#imagePreview').waitFor();
 await p.waitForFunction(()=>window.__recognitionStarted===true,{},{timeout:10000});
