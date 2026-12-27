@@ -118,13 +118,27 @@ const marketEndpoint=location.hostname.toLowerCase()==='89philgood.github.io'?'h
 let marketAbort=null,marketData=null,marketStatus='',marketKind='neutral',marketName='',marketGeneration=0;
 const marketMemo=new Map();
 function resetMarketplace(){marketGeneration++;if(marketAbort)marketAbort.abort();marketAbort=null;marketData=null;marketName='';marketStatus='';marketKind='neutral';renderMarketplace();}
-function safeMarketLink(row){const href=safeUrl(row.link);if(!href)return null;try{const u=new URL(href),host=u.hostname.toLowerCase(),root=row.market==='prom'?'prom.ua':row.market==='rozetka'?'rozetka.com.ua':'';return root&&u.protocol==='https:'&&(host===root||host.endsWith('.'+root))?href:null;}catch{return null;}}
+function safeMarketLink(row){const href=safeUrl(row.link);if(!href)return null;try{const u=new URL(href),host=u.hostname.toLowerCase(),root=row.market==='prom'?'prom.ua':row.market==='rozetka'?'rozetka.com.ua':row.market==='hotline'?'hotline.ua':'';return root&&u.protocol==='https:'&&(host===root||host.endsWith('.'+root))?href:null;}catch{return null;}}
 function marketCandidate(row,query){
  const href=safeMarketLink(row),price=n(row.price),name=String(row.title||'');
- if(!href||!price||price<=0||row.currency!=='UAH'||!name||!['prom','rozetka'].includes(row.market))return false;
+ if(!href||!price||price<=0||row.currency!=='UAH'||!name||!['prom','rozetka','hotline'].includes(row.market))return false;
  const brand=val('brand'),actual=String(row.brand||'');
  if(brand&&(actual?brandMatch(brand,actual)!==true:!foldBrand(name).includes(foldBrand(brand))))return false;
- return titleScore(name,query)>=1||!!brand;
+ // Model identifiers must match exactly; a cheaper similar model is not the requested item.
+ const codes=catalogTokens(query).filter(t=>t.length>=5&&/\d/.test(t)&&/[a-z]/i.test(t));
+ const actualTokens=catalogTokens(name);if(codes.some(code=>!actualTokens.includes(code)))return false;
+ // A phone query must not turn a protective case or a different generation into a cheap phone.
+ const qPhone=String(query).toLowerCase().match(/\biphone\s*(\d{1,2})(?:\s*(pro\s*max|pro|plus|mini|air|e))?\b/);
+ const accessory=/\b(case|cover|glass|protector|magcase|bumper|magsafe|film|screen protector|charger|cable)\b|чехол|чохол|чехлы|скло|стекло|плівк|пленк|кабель|зарядн/i;
+ if(qPhone&&!accessory.test(query)){
+  if(accessory.test(name))return false;
+  const item=String(name).toLowerCase().match(/\biphone\s*(\d{1,2})(?:\s*(pro\s*max|pro|plus|mini|air|e))?\b/);
+  if(!item||item[1]!==qPhone[1]||(item[2]||'').replace(/\s+/g,'')!==(qPhone[2]||'').replace(/\s+/g,''))return false;
+ }
+
+ if(titleScore(name,query)<1)return false;
+ const descriptors=catalogTokens(query).filter(t=>!brand||!catalogTokens(brand).includes(t));
+ return !brand||!descriptors.length||titleScore(name,descriptors.join(' '))>=1;
 }
 function updateMarketSummary(){if(marketData&&Array.isArray(marketData.offers)&&marketData.offers.some(row=>marketCandidate(row,marketName))&&liveData&&!liveData.products.length){liveStatus='В супермаркетах точного совпадения нет. Ниже найдены предложения интернет-магазинов.';liveKind='neutral';renderLive();}}
 function renderMarketplace(){
@@ -145,13 +159,16 @@ function renderMarketplace(){
  if(!rows.length){box.append(el('p','subnote','Подходящих вариантов не найдено. Уточните название или проверьте ссылки ниже.'));return;}
  for(const row of rows){
   const card=el('article','live-result market-candidate');card.append(el('h4','',row.title,true));
-  const info=el('div','market-row'),seller=el('div','');seller.append(el('strong','',row.market==='prom'?'Prom.ua':'Rozetka',true));if(row.seller)seller.append(el('small','',row.seller,true));
-  const price=el('div','market-price'+(row.available===true?'':' market-unavailable'));price.append(el('strong','', (row.from?tr('От '):'')+money(row.price),true));price.append(el('small','',row.available===true?'В наличии у продавца':'Нет в наличии'));
+  const info=el('div','market-row'),seller=el('div','');seller.append(el('strong','',row.market==='prom'?'Prom.ua':row.market==='hotline'?'Hotline.ua':'Rozetka',true));if(row.seller)seller.append(el('small','',row.seller,true));
+  const price=el('div','market-price'+(row.available===true?'':' market-unavailable'));price.append(el('strong','', (row.from?tr('От '):'')+money(row.price),true));price.append(el('small','',row.available===true?'В наличии у продавца':row.available===false?'Нет в наличии':'Наличие у продавца не подтверждено'));
   info.append(seller,price);card.append(info);
   const tag=rank(row)===2?'Фасовка совпадает · проверьте бренд и вариант':rank(row)===0?'Другая фасовка · не тот же товар':'Проверьте фасовку и вариант';
   card.append(el('div','candidate-match '+(rank(row)===0?'different':''),tag));
-  if(row.from)card.append(el('p','subnote','Цена «от», зависит от условий продавца.'));
-  card.append(sourceLink('Открыть предложение продавца',safeMarketLink(row),'inline-link'));box.append(card);
+  if(row.market==='hotline'){card.append(el('p','subnote','Минимальная цена сравнения магазинов. Наличие и доставка не подтверждены.'));if(Number.isInteger(row.offersCount)&&row.offersCount>0)card.append(el('p','subnote',tr('Предложений: ')+row.offersCount,true));}
+  else if(row.from)card.append(el('p','subnote','Цена «от», зависит от условий продавца.'));
+  if(row.condition&&row.condition!=='new'){const condition=row.condition==='used'?'Б/у':row.condition==='refurbished'?'Восстановленный товар':row.condition;card.append(el('p','subnote',tr('Состояние: ')+tr(condition),true));}
+  const fetched=Date.parse(row.fetchedAt);if(Number.isFinite(fetched))card.append(el('p','subnote',tr('Данные источника: ')+new Date(fetched).toLocaleString(undefined,{dateStyle:'short',timeStyle:'short'}),true));
+  card.append(sourceLink(row.market==='hotline'?'Сравнить предложения магазинов':'Открыть предложение продавца',safeMarketLink(row),'inline-link'));box.append(card);
  }
 }
 async function refreshMarketplace(raw,force=false){
