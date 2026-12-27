@@ -7,6 +7,9 @@ export function validGTIN(value) {
  return (10-sum%10)%10===Number(code.at(-1));
 }
 const clean=(s,n=240)=>String(s||"").replace(/[\u0000-\u001f\u007f]/g," ").replace(/\s+/g," ").trim().slice(0,n);
+export const NETWORKS = ["Auchan","Fozzy","Grono","METRO","NOVUS","Torba","ULTRAMARKET","VARUS","Ідеал","АТБ","Восторг","Екомаркет","Епіцентр","Копійка","Космос","МЕГАМАРКЕТ","Наш Край","Обжора","ОнDe","Сільпо","Таврія В","Фора","Чудо Маркет"];
+const networkKey=s=>String(s||"").normalize("NFKC").toLowerCase().replace(/\s+/g," ").trim();
+const networkNames=new Map(NETWORKS.map(name=>[networkKey(name),name]));
 const parseNumber=s=>Number(String(s||"").replace(/[\s\u00a0\u202f]/g,"").replace(",","."));
 export function priceDateInfo(text, now=new Date()) {
  const line=text.split(/\r?\n/).find(line=>line.includes("Ціни оновлено"))||"";
@@ -35,11 +38,13 @@ export function parsePereplata(text,{code="",productId="",now=new Date()}={}) {
   if(!title||!id||productId&&id!==String(productId))continue;
   const offers=[];
   for(const row of lines) {
+   if(row.includes("Сторінка товару")||/^\s*(?:Дешевші аналоги|---)/u.test(row))break;
    const m=row.match(/^\s*-\s+([^:]{1,80}):\s*([\d\s\u00a0\u202f]+(?:[.,]\d{1,2})?)\s*₴\s*(.*)$/u);
    if(!m)continue;
    const price=parseNumber(m[2]);if(!Number.isFinite(price)||price<=0||price>1_000_000)continue;
    const note=clean(m[3].replace(/^\((.*)\)$/u,"$1"),220);
-   offers.push({store:clean(m[1],80),price,note});
+   const store=networkNames.get(networkKey(m[1]));if(!store)continue;
+   offers.push({store,price,note});
   }
   if(offers.length)products.push({title,brand,barcode,productId:id,link,offers:offers.sort((a,b)=>a.price-b.price)});
  }
