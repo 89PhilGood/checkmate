@@ -38,3 +38,6 @@ Add an exact, unedited, confirmed catalogue pack from the price results. The bas
 
 ### 0.13 — Basket navigation polish
 Basket counts use short, localized labels. “Add another item” starts a fresh scan in the basket city; an unchanged exact item already represented in the basket needs no additional prompt. Any unrelated or edited draft, photo, manually entered shelf price or offer still requires confirmation before clearing; cancelling preserves the draft and basket. The basket itself is never cleared by starting a new scan.
+
+## v20 GS1 retail 2D codes
+The camera and photo scanner accept GS1 Digital Link QR and structured GS1 DataMatrix codes. Validated GTINs go through the existing exact-product lookup; supported batch and expiry fields are shown locally only and are never sent to price services. Non-product QR codes are ignored. The app never opens a decoded URL. Existing EAN/UPC fallback remains available.

@@ -5,8 +5,8 @@
 <meta name="theme-color" content="#0a151a"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="description" content="Личный помощник по покупкам: фото и штрихкод, сравнение цен, стоимость единицы товара.">
 <title>CheckMate by PhilGood</title>
-<link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon-192.png"><link rel="icon" href="./icon.svg"><link rel="stylesheet" href="./style.css?v=19">
-<script defer src="./vendor/zxing.min.js"></script><script defer src="./i18n.js?v=19"></script><script defer src="./app.js?v=19"></script>
+<link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon-192.png"><link rel="icon" href="./icon.svg"><link rel="stylesheet" href="./style.css?v=20">
+<script defer src="./vendor/zxing.min.js"></script><script defer src="./i18n.js?v=20"></script><script defer src="./app.js?v=20"></script>
 </head>
 <body>
 <div class="app">
@@ -22,13 +22,14 @@
   <div class="sectionhead"><div><div class="eyebrow">01 · КАМЕРА</div><h2 id="captureTitle">Начать проверку</h2></div><span class="tiny pill">НА УСТРОЙСТВЕ</span></div>
   <div class="actions">
    <button id="takePhoto" class="action primary"><svg viewBox="0 0 24 24"><path d="M5 7h4l2-3h3l2 3h3a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9a2 2 0 012-2z"/><circle cx="12" cy="13" r="4"/></svg><span>Сфотографировать товар</span><small>Название и ценник в кадре</small><b aria-hidden="true">›</b></button>
-   <button id="startCamera" class="action secondary"><svg viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 8v8M11 8v8M14 8v8M17 8v8"/></svg><span>Штрихкод</span></button>
+   <button id="startCamera" class="action secondary"><svg viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 8v8M11 8v8M14 8v8M17 8v8"/></svg><span>Штрихкод / QR</span></button>
    <button id="uploadPhoto" class="action secondary"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8" cy="9" r="2"/><path d="m5 18 6-6 3 3 3-4 4 4"/></svg><span>Галерея</span></button>
   </div>
   <input id="cameraFile" type="file" accept="image/*" capture="environment" hidden><input id="galleryFile" type="file" accept="image/*" hidden>
   <div id="liveScanner" class="live" hidden><video id="video" autoplay muted playsinline></video><div class="live-frame"></div><div class="live-controls"><button id="captureFrame" class="button lime">Снять фото</button><button id="stopCamera" class="button small">Стоп</button></div></div>
   <div id="imagePreview" class="preview" hidden><img id="previewImage" alt="Выбранное фото товара"><button id="removePhoto" class="button small" aria-label="Убрать фото">Убрать</button></div><div id="photoTools" class="photo-tools" hidden><div><button id="rotatePhoto" class="button small" type="button">↻ Повернуть фото</button><button id="zoomPhoto" class="button small" type="button">⌖ Крупнее этикетка</button></div><small>Нажмите на название на фото, чтобы приблизить этикетку. Можно также повернуть кадр. Фото не отправляется.</small></div>
   <div id="scanStatus" role="status" aria-live="polite" class="status neutral">Фото остаётся на устройстве. Поиск отправляет только выделенное название или код товара.</div>
+  <div id="scanMetadata" class="status good" role="status" aria-live="polite" hidden></div>
   <div id="ocrReview" hidden><div class="detected"><div class="eyebrow">ПРЕДПОЛАГАЕМОЕ НАЗВАНИЕ</div><strong id="detectedName">—</strong><small id="detectedPack">—</small><div id="nameChoices" class="choice-list"></div><div id="priceChoices" class="choice-list"></div></div><details><summary>Посмотреть и поправить распознанный текст</summary><label for="ocrText">Текст с упаковки</label><textarea id="ocrText" rows="4"></textarea><button class="button small" id="useOcr" type="button">Обновить поиск по тексту</button></details></div>
   <form id="barcodeForm" class="barcode-form"><label for="barcode">Или введите цифры со штрихкода</label><div class="field-inline"><input id="barcode" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="EAN / UPC" pattern="[0-9 ]{8,14}"><button class="button lime" type="submit">Найти</button></div></form>
  </section>

@@ -4,8 +4,8 @@ import vm from 'node:vm';
 import {validGTIN,parsePereplata,CITIES,NETWORKS} from '../backend/pereplata.mjs';
 const a=fs.readFileSync('index.html','utf8'),b=fs.readFileSync('checkmate.html','utf8'),sw=fs.readFileSync('sw.js','utf8');
 assert.equal(a,b,'both entrypoints must be identical');
-for(const script of ['style.css','app.js','i18n.js']){assert.ok(a.includes(script+'?v=19'));assert.ok(sw.includes(script+'?v=19'))}
-assert.ok(sw.includes('checkmate-v19'));assert.ok(a.includes('id="basketPage"')&&a.includes('data-tab="basket"'));
+for(const script of ['style.css','app.js','i18n.js']){assert.ok(a.includes(script+'?v=20'));assert.ok(sw.includes(script+'?v=20'))}
+assert.ok(sw.includes('checkmate-v20'));assert.ok(a.includes('id="basketPage"')&&a.includes('data-tab="basket"'));
 assert.ok(validGTIN('3017620422003'));assert.ok(validGTIN('4006381333931'));assert.ok(!validGTIN('3017620422004'));assert.ok(!validGTIN('00000000'));
 assert.ok(CITIES.has('kyiv')&&CITIES.has('all'));
 const text='Джерело: Pereplata\nЦіни оновлено 26 грудня 2026 за Києвом. Мережі: всі.\n## Тестовий товар 100 г\nБренд: Test; штрихкод 3017620422003\n'+NETWORKS.map((name,i)=>'- '+name+': '+(10+i)+',50 ₴').join('\n')+'\nСторінка товару: https://pereplata.com.ua/product/123\n\nДешевші аналоги:\n- Товар іншого бренду 80г: 1,50 ₴ за кг, на 20 % дешевше — https://pereplata.com.ua/product/999\n- АТБ: 1,20 ₴ за кг\n## Інший товар 200 г\nБренд: Test; штрихкод 4006381333931\n- АТБ: 3 ₴\nСторінка товару: https://pereplata.com.ua/product/124';
@@ -60,3 +60,29 @@ assert.equal(run('catalogRows('+JSON.stringify(badRows)+')').length,3);
 assert.deepEqual(run('comparisonOffers('+JSON.stringify(badRows)+')').map(x=>x.price),[49.9]);
 assert.equal(run("comparisonOffers({offers:CATALOG_NETWORKS.map(store=>({store,price:20,note:''}))})").length,23);
 console.log('PASS frontend rejects alternate product/unit amounts and excludes regional quotes from current comparison.');
+
+// GS1 product identity extraction is offline; URI, serial and lot are never
+// sent to the price service. Reject generic QR, bad checksums and duplicates.
+const gs=vm.createContext({URL,Set});
+vm.runInContext(slice('function normalizeBarcode(','let scanMetadataCode='),gs);
+const scan=(value,format)=>JSON.parse(JSON.stringify(vm.runInContext('scanIdentity('+JSON.stringify(value)+','+JSON.stringify(format)+')',gs)));
+const gsCode='03017620422003';
+assert.equal(scan('3017620422003','ean_13').code,'3017620422003');
+assert.deepEqual(scan('https://id.gs1.org/01/'+gsCode+'/10/LOT-123?17=271231','qr_code'),{code:'3017620422003',kind:'gs1',lot:'LOT-123',expiry:'31.12.27'});
+assert.equal(scan('https://example.com/01/'+gsCode,'data_matrix').code,'3017620422003');
+assert.deepEqual(scan(']d201'+gsCode+'1727123110LOT-123\x1d21SERIAL','data_matrix'),{code:'3017620422003',kind:'gs1',lot:'LOT-123',expiry:'31.12.27'});
+assert.equal(scan('01'+gsCode+'17271231','data_matrix').expiry,'31.12.27');
+assert.equal(scan(']Q301'+gsCode+'17271231','qr_code').code,'3017620422003');
+assert.equal(scan('01'+gsCode+'10ABC\x1d17271231','qr_code').expiry,'31.12.27');
+for(const [value,format] of [
+ ['https://example.com/promo?gtin='+gsCode,'qr_code'],['https://example.com/product/'+gsCode,'qr_code'],
+ ['3017620422003','qr_code'],['01'+gsCode,'qr_code'],
+ ['https://example.com/01/03017620422004','qr_code'],['https://user:pass@host/01/'+gsCode,'qr_code'],
+ ['https://example.com/01/'+gsCode+'?01='+gsCode,'qr_code'],
+ ['https://example.com/01/'+gsCode+'/10/ABC/10/DEF','qr_code'],
+ ['https://example.com/01/'+gsCode+'/10/ABC?17=271332','qr_code'],
+ ['01'+gsCode+'17270231','data_matrix'],['01'+gsCode+'10ABC\x1d10DEF','data_matrix'],
+ ['01'+gsCode+'99UNKNOWN','data_matrix'],['00000000000000','data_matrix'],
+ ['https://example.com/01/'+gsCode+'/10/%3Cscript%3E','qr_code'],
+ ['javascript:alert(1)','qr_code']])assert.equal(scan(value,format),null,value);
+console.log('PASS GS1 Digital Link, element strings, exact GTIN, lot, expiry, malformed/advertising QR rejection.');

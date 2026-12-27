@@ -26,6 +26,8 @@ jobs:
         run: |
           npm install --no-save --no-package-lock playwright@1.56.1
           npx playwright install --with-deps chromium webkit
+      - name: GS1 QR, DataMatrix and barcode regression
+        run: node tests/gs1-audit.cjs
       - name: Mobile and desktop workflow regression
         run: node tests/browser-audit.cjs
       - name: UI screenshots

@@ -21,6 +21,88 @@ const today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+
 function mass(quantity,unit){const q=n(quantity);if(q===null||q<=0)return null;if(unit==='g')return {kind:'mass',base:q,divider:100,label:'100 г'};if(unit==='kg')return {kind:'mass',base:q*1000,divider:100,label:'100 г'};if(unit==='ml')return {kind:'volume',base:q,divider:1000,label:'л'};if(unit==='l')return {kind:'volume',base:q*1000,divider:1000,label:'л'};if(unit==='pc')return {kind:'count',base:q,divider:1,label:'шт.'};return null;}
 function unitPrice(price,quantity,unit){const m=mass(quantity,unit);return m&&price!==null&&Number.isFinite(price)?{v:price*m.divider/m.base,label:m.label,kind:m.kind}:null;}
 function normalizeBarcode(raw){let s=String(raw||'').replace(/[\s-]/g,'');if(!/^\d{8}$|^\d{12}$|^\d{13}$|^\d{14}$/.test(s)||!s.replace(/^0+/,''))return null;let sum=0;for(let i=s.length-2,j=0;i>=0;i--,j++)sum+=Number(s[i])*(j%2===0?3:1);return (10-sum%10)%10===Number(s.at(-1))?s:null;}
+// The scan is a product identity, never a link to open. Only an explicitly
+// structured GS1 GTIN can turn a QR/Data Matrix into an ordinary lookup.
+function productGTIN(value){
+ if(!/^\d{14}$/.test(value)||!normalizeBarcode(value))return null;
+ for(const size of [8,12,13,14])if(/^0*$/.test(value.slice(0,14-size)))return value.slice(-size);
+ return null;
+}
+function gs1Date(value){
+ if(!/^\d{6}$/.test(value))return '';
+ const yy=Number(value.slice(0,2)),mm=Number(value.slice(2,4)),dd=Number(value.slice(4,6));
+ if(mm<1||mm>12||dd>new Date(Date.UTC(2000+yy,mm,0)).getUTCDate())return '';
+ if(dd===0)return value.slice(2,4)+'.'+value.slice(0,2);
+ return value.slice(4,6)+'.'+value.slice(2,4)+'.'+value.slice(0,2);
+}
+function gs1Variable(value){return typeof value==='string'&&/^[A-Za-z0-9!"%&'()*+,.\-\/:;=?_]{1,20}$/.test(value);}
+function scanIdentity(raw,format){
+ if(typeof raw!=='string'||raw.length>2048)return null;
+ const text=raw.trim(),twoD=['qr_code','data_matrix'].includes(format),gs1Prefix=/^\](?:d2|Q3|Q4|C1)/.test(text);
+ if(!twoD&&!gs1Prefix){const code=normalizeBarcode(text);return code?{code,kind:'linear',lot:'',expiry:''}:null;}
+ let code,lot='',expiry='';
+ if(twoD&&/^https?:\/\//i.test(text)){
+  // GS1 Digital Link: root primary key /01/<GTIN-14>, optional standard
+  // qualifiers. Do not navigate, fetch, disclose serials or trust URL text.
+  let url;try{url=new URL(text);}catch(_){return null;}
+  if(!/^https?:$/.test(url.protocol)||url.username||url.password||!url.hostname||/[\\\r\n\t]/.test(text))return null;
+  const parts=url.pathname.split('/');if(parts[0]!==''||parts[1]!=='01'||parts.length<3)return null;
+  if(parts.at(-1)==='')parts.pop();
+  if(parts.length%2!==1)return null;
+  code=productGTIN(parts[2]);if(!code)return null;
+  const seen=new Set(['01']);let lastQualifier=-1;const qualifiers=['22','10','21'];
+  for(let i=3;i<parts.length;i+=2){
+   const ai=parts[i],rank=qualifiers.indexOf(ai);let value;try{value=decodeURIComponent(parts[i+1]);}catch(_){return null;}
+   if(rank<0||rank<=lastQualifier||seen.has(ai)||!gs1Variable(value))return null;
+   lastQualifier=rank;seen.add(ai);if(ai==='10')lot=value;
+  }
+  for(const [ai,value] of url.searchParams){
+   if(!/^\d{2,4}$/.test(ai))continue; // non-GS1 website parameters are ignored
+   if(seen.has(ai)||qualifiers.includes(ai)||ai==='01')return null;
+   seen.add(ai);
+   if(ai==='17'){expiry=gs1Date(value);if(!expiry)return null;}
+  }
+ }else{
+  // ZXing and native scanners may omit the symbology identifier; Data
+  // Matrix has an explicit AI structure and QR must carry a GS1 indication.
+  let value=text.replace(/^\](?:d2|Q3|Q4|C1)/,'');
+  const marked=gs1Prefix||value.includes('\x1d');
+  if(format==='qr_code'&&!marked)return null;
+  if(format!=='data_matrix'&&!marked)return null;
+  value=value.replace(/^\x1d/,'');
+  if(!/^01\d{14}/.test(value))return null;
+  code=productGTIN(value.slice(2,16));if(!code)return null;
+  value=value.slice(16);const seen=new Set(['01']);
+  // Fixed, common retail date/weight AIs and variable batch/serial fields.
+  // An unknown, duplicate or malformed field invalidates the scan instead
+  // of guessing where a variable-length value ends.
+  while(value){
+   let ai=value.slice(0,2),size=0,variable=false;
+   if(['11','12','13','15','16','17'].includes(ai))size=6;
+   else if(['10','21','22'].includes(ai))variable=true;
+   else if(/^3(?:10|11|12|13|14|15|16|20|21|22|23|24|25|26)\d/.test(value)){ai=value.slice(0,4);size=6;}
+   else return null;
+   if(seen.has(ai))return null;seen.add(ai);value=value.slice(ai.length);
+   let field;
+   if(variable){const end=value.indexOf('\x1d');field=end<0?value:value.slice(0,end);value=end<0?'':value.slice(end+1);if(!gs1Variable(field)||end>=0&&!value)return null;}
+   else{field=value.slice(0,size);if(field.length!==size||!/^\d+$/.test(field))return null;value=value.slice(size);if(value[0]==='\x1d'){value=value.slice(1);if(!value)return null;}}
+   if(ai==='10')lot=field;
+   if(ai==='17'){expiry=gs1Date(field);if(!expiry)return null;}
+  }
+ }
+ return code?{code,kind:'gs1',lot,expiry}:null;
+}
+let scanMetadataCode='';
+function showScanMetadata(result){
+ const box=$('scanMetadata');scanMetadataCode=result?.code||'';
+ box.replaceChildren();
+ if(result?.kind!=='gs1'){box.hidden=true;return;}
+ box.append(el('strong','','Товарный код GS1'));
+ if(result.lot)box.append(el('div','','Партия: '+result.lot));
+ if(result.expiry)box.append(el('div','','Годен до: '+result.expiry));
+ box.append(el('small','subnote','Данные считаны с упаковки. Сверьте их на этикетке.'));
+ box.hidden=false;
+}
 function sameCode(a,b){if(!a||!b)return false;return String(a).replace(/^0+/,'')===String(b).replace(/^0+/,'');}
 function parsePack(text){const s=String(text||'').replace(/,/g,'.').toLowerCase();const u='(kg|кг|ml|мл|g|gr|гр|г|l|л|pcs|pc|шт\\.?)';const boundary='(?![\\p{L}])';const number='(\\d+(?:\\.\\d+)?)';const multi=s.match(new RegExp(number+'\\s*(?:шт\\.?\\s*)?[xх×*]\\s*'+number+'\\s*'+u+boundary,'iu'));const reverse=s.match(new RegExp(number+'\\s*'+u+boundary+'\\s*[xх×*]\\s*'+number,'iu'));const single=s.match(new RegExp(number+'\\s*'+u+boundary,'iu'));let raw,magnitude,unitText,label;if(multi){raw=Number(multi[1])*Number(multi[2]);unitText=multi[3];label=multi[0];}else if(reverse){raw=Number(reverse[1])*Number(reverse[3]);unitText=reverse[2];label=reverse[0];}else if(single){raw=Number(single[1]);unitText=single[2];label=single[0];}const unit=/^(kg|кг)$/.test(unitText)?'kg':/^(ml|мл)$/.test(unitText)?'ml':/^(l|л)$/.test(unitText)?'l':/^(g|gr|гр|г)$/.test(unitText)?'g':/^(pc|pcs|шт\.?)/.test(unitText)?'pc':null;return raw>0&&unit&&raw<1000000?{quantity:raw,unit,label}:null;}
 function sourcePack(title){
@@ -33,7 +115,7 @@ function sourcePack(title){
 }
 function current(){return Object.fromEntries(ids.map(k=>[k,$(k).value]));}
 function saveDraft(){writeStorage(KEY,{fields:current(),state:{...state,observations:[],observationStatus:'',lookupStatus:state.product?state.lookupStatus:''}});}
-function setFields(f){for(const id of ids)if(f&&typeof f[id]==='string')$(id).value=f[id];}
+function setFields(f){showScanMetadata(null);for(const id of ids)if(f&&typeof f[id]==='string')$(id).value=f[id];}
 function markProductEdited(){if(state.product){const initial=state.product;const name=val('productName'),br=val('brand'),m=mass(val('quantity'),val('unit'));const p=mass(initial.quantity,initial.unit);if(name!==initial.name||br!==initial.brand||(m&&p&&(m.base!==p.base||m.kind!==p.kind))){uiText($('identityBadge'), 'ПРОВЕРЬТЕ');setStatus('lookupStatus','Вы отредактировали данные. Подтвердите соответствие упаковке перед сравнением.','warn');}}}
 function searchQuery(){const name=val('productName'),brand=val('brand');return [brand&&!name.toLowerCase().includes(brand.toLowerCase())?brand:'',name,val('packLabel')].filter(Boolean).join(' ')||val('barcode');}
 function google(q){return 'https://www.google.com/search?q='+encodeURIComponent(q);}
@@ -61,7 +143,7 @@ function renderProduct(){const p=state.product;$('productCard').hidden=!p;uiText
 }
 function clearForNewCode(newCode){if((state.code&&state.code!==newCode)||state.catalogId){resetLive();state.product=null;state.offers=[];state.observations=[];state.observationStatus='';state.lookupStatus='';for(const k of ['productName','brand','packLabel','quantity','shelfPrice','category'])$(k).value='';$('unit').value='g';renderProduct();renderOffers();}}
 async function fetchJson(url,signal){if(signal?.aborted)throw new DOMException('Aborted','AbortError');const controller=new AbortController(),abort=()=>controller.abort();if(signal)signal.addEventListener('abort',abort,{once:true});const timer=setTimeout(abort,15000);try{const res=await fetch(url,{signal:controller.signal,credentials:'omit',cache:'no-cache',headers:{Accept:'application/json'}});if(!res.ok)throw Error('HTTP '+res.status);return await res.json();}finally{clearTimeout(timer);if(signal)signal.removeEventListener('abort',abort);}}
-async function lookup(raw){let code=normalizeBarcode(raw);if(!code){setStatus('lookupStatus','Проверьте штрихкод: нужен корректный EAN-8, UPC-A, EAN-13 или GTIN-14.','warn');uiText($('identityBadge'), 'ПРОВЕРЬТЕ');return;}
+async function lookup(raw){let code=normalizeBarcode(raw);if(!sameCode(code,scanMetadataCode))showScanMetadata(null);if(!code){setStatus('lookupStatus','Проверьте штрихкод: нужен корректный EAN-8, UPC-A, EAN-13 или GTIN-14.','warn');uiText($('identityBadge'), 'ПРОВЕРЬТЕ');return;}
  if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();lookupAbort=new AbortController();const sig=lookupAbort.signal;clearForNewCode(code);state.code=code;state.catalogId='';state.identityOnly=false;state.metadataExcluded=false;$('barcode').value=code;uiText($('identityBadge'), 'ПОИСК…');setStatus('lookupStatus','Ищем по штрихкоду в открытых справочниках…');renderLinks();
  const priceTask=refreshPrices(code);const liveTask=refreshLive(code);
  try{const fields='code,product_name,product_name_uk,product_name_ru,product_name_en,brands,quantity,product_quantity,product_quantity_unit,product_type,categories,image_front_small_url';let url='https://world.openfoodfacts.org/api/v2/product/'+code+'?fields='+encodeURIComponent(fields)+'&product_type=all&lc=uk&app_name=CheckMateByPhilGood';const data=await fetchJson(url,sig);if(sig.aborted)return;
@@ -241,7 +323,7 @@ async function refreshLive(raw=val('barcode'),forceName=false,queryOverride=null
  }catch(e){if(sig.aborted)return;liveStatus=String(e.message||e).includes('429')?'Источник ограничил число запросов. Подождите и повторите позже.':'Источник ежедневных цен временно недоступен. Можно проверить магазины вручную.';liveKind='warn';}
  renderLive();if(!code&&!id&&query&&!$('catalogFallback').hidden)maybeAutoFacts(query);maybeMarketplace(code,id,query);
 }
-async function selectCatalogProduct(prod,keepShelf){const id=String(prod.productId||'');if(!/^[1-9]\d{0,9}$/.test(id))return;const shelf=keepShelf?val('shelfPrice'):'';if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();state.code='';state.catalogId=id;state.identityOnly=false;state.metadataExcluded=false;state.observations=[];state.offers=[];state.observationStatus='';$('barcode').value='';const p=sourcePack(prod.title);setProduct({product_name:prod.title,brands:prod.brand,quantity:p?.label||'',product_quantity:p?.quantity,product_quantity_unit:p?.unit,product_type:'product'},prod.link);$('shelfPrice').value=shelf;state.lookupStatus='Вы подтвердили название и упаковку по каталогу. EAN у источника не указан.';state.lookupKind='good';setStatus('lookupStatus',state.lookupStatus,state.lookupKind);$('productDetails').open=false;renderAll();saveDraft();await refreshLive('',false,null,id);revealResults();}
+async function selectCatalogProduct(prod,keepShelf){const id=String(prod.productId||'');if(!/^[1-9]\d{0,9}$/.test(id))return;showScanMetadata(null);const shelf=keepShelf?val('shelfPrice'):'';if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();state.code='';state.catalogId=id;state.identityOnly=false;state.metadataExcluded=false;state.observations=[];state.offers=[];state.observationStatus='';$('barcode').value='';const p=sourcePack(prod.title);setProduct({product_name:prod.title,brands:prod.brand,quantity:p?.label||'',product_quantity:p?.quantity,product_quantity_unit:p?.unit,product_type:'product'},prod.link);$('shelfPrice').value=shelf;state.lookupStatus='Вы подтвердили название и упаковку по каталогу. EAN у источника не указан.';state.lookupKind='good';setStatus('lookupStatus',state.lookupStatus,state.lookupKind);$('productDetails').open=false;renderAll();saveDraft();await refreshLive('',false,null,id);revealResults();}
 function editDistance(a,b){let row=Array.from({length:b.length+1},(_,i)=>i);for(let i=1;i<=a.length;i++){let next=[i];for(let j=1;j<=b.length;j++)next[j]=Math.min(next[j-1]+1,row[j]+1,row[j-1]+(a[i-1]===b[j-1]?0:1));row=next;}return row[b.length];}
 function foldBrand(value){const map={а:'a',б:'b',в:'v',г:'h',ґ:'g',д:'d',е:'e',ё:'e',є:'ye',ж:'zh',з:'z',и:'y',і:'i',ї:'i',й:'i',к:'k',л:'l',м:'m',н:'n',о:'o',п:'p',р:'r',с:'s',т:'t',у:'u',ф:'f',х:'kh',ц:'ts',ч:'ch',ш:'sh',щ:'shch',ъ:'',ь:'',ю:'yu',я:'ya'};return String(value||'').normalize('NFKC').toLowerCase().replace(/[а-яёєїіґ]/g,x=>map[x]||x).replace(/[^a-z0-9]/g,'');}
 function brandMatch(expected,actual){if(!expected||!actual)return null;const a=foldBrand(expected),b=foldBrand(actual);return !!a&&!!b&&(a===b||(Math.min(a.length,b.length)>=4&&(a.startsWith(b)||b.startsWith(a)))||(Math.min(a.length,b.length)>=6&&editDistance(a,b)<=2));}
@@ -305,7 +387,7 @@ function renderFallback(){const box=$('catalogFallback'),query=searchQuery();if(
 }
 function maybeAutoFacts(query){if(!query||!/[\p{L}]{3,}/u.test(query)||state.identityOnly)return;const key=query.toLowerCase().trim();if(factsAutoKey===key||Date.now()-lastFactsSearch<8000)return;factsAutoKey=key;syncFactsQuery(query);searchFactsByName(true).catch(()=>{});}
 function chooseMetadata(row,type){
- const info=FACTS[type],shelf=val('shelfPrice');if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();state.code=normalizeBarcode(row.code)||'';state.catalogId='';state.identityOnly=true;state.metadataExcluded=type==='food'&&excludedByPriceSource(row.product_name,row.categories||'');state.observations=[];state.offers=[];state.observationStatus='';$('barcode').value=state.code;
+ showScanMetadata(null);const info=FACTS[type],shelf=val('shelfPrice');if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();state.code=normalizeBarcode(row.code)||'';state.catalogId='';state.identityOnly=true;state.metadataExcluded=type==='food'&&excludedByPriceSource(row.product_name,row.categories||'');state.observations=[];state.offers=[];state.observationStatus='';$('barcode').value=state.code;
  const p=parsePack(row.quantity||row.product_name);setProduct({code:state.code,product_name:row.product_name,brands:row.brand,quantity:row.quantity||p?.label||'',product_quantity:p?.quantity,product_quantity_unit:p?.unit,product_type:type,image_front_small_url:row.image_front_small_url},'https://'+info.host+'/product/'+encodeURIComponent(state.code));$('shelfPrice').value=shelf;
  state.lookupStatus='Вы подтвердили карточку '+info.name+'. Название и EAN относятся к справочнику, не к наличию в Украине.';state.lookupKind='good';setStatus('lookupStatus',state.lookupStatus,state.lookupKind);liveStatus=state.metadataExcluded?'Карточка распознана. Проверенных цен по этой категории в Pereplata нет.':'Карточка распознана. Для актуальных цен нажмите «Сравнить цены».';liveKind='neutral';$('productDetails').open=false;renderAll();saveDraft();revealResults();
 }
@@ -327,13 +409,30 @@ $('factsType').onchange=()=>{if(factsAbort)factsAbort.abort();factsAbort=null;fa
 $('factsSearch').onclick=()=>searchFactsByName(false);
 function stopPhotoWork(){photoToken++;photoBusy=false;if(activeWorker){activeWorker.terminate().catch(()=>{});activeWorker=null;}$('rotatePhoto').disabled=false;$('zoomPhoto').disabled=false;}
 function stopCamera(){cameraToken++;if(cameraTimer){clearInterval(cameraTimer);cameraTimer=null;}if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}$('video').srcObject=null;$('liveScanner').hidden=true;}
-let reader=null;function getReader(){if(!window.ZXing)return null;if(!reader){reader=new ZXing.BrowserMultiFormatReader();}return reader;}
+let reader=null,linearReader=null;
+const scanFormats=['ean_8','ean_13','upc_a','upc_e','itf','code_128','qr_code','data_matrix'];
+function getReader(linear=false){if(!window.ZXing)return null;if(linear){if(!linearReader){const hints=new Map([[ZXing.DecodeHintType.POSSIBLE_FORMATS,[ZXing.BarcodeFormat.EAN_8,ZXing.BarcodeFormat.EAN_13,ZXing.BarcodeFormat.UPC_A,ZXing.BarcodeFormat.UPC_E,ZXing.BarcodeFormat.ITF,ZXing.BarcodeFormat.CODE_128]]]);linearReader=new ZXing.BrowserMultiFormatReader(hints);}return linearReader;}if(!reader)reader=new ZXing.BrowserMultiFormatReader();return reader;}
 function readFrame(video,max=1600){const c=document.createElement('canvas');const w=video.videoWidth||video.naturalWidth||video.width,h=video.videoHeight||video.naturalHeight||video.height;if(!w||!h)return null;const ratio=Math.min(1,max/Math.max(w,h));c.width=Math.round(w*ratio);c.height=Math.round(h*ratio);c.getContext('2d').drawImage(video,0,0,c.width,c.height);return c;}
-async function barcodeFrame(c){if(!c)return null;if(window.BarcodeDetector){try{const detector=new BarcodeDetector({formats:['ean_8','ean_13','upc_a','upc_e','itf','code_128']});const results=await detector.detect(c);const found=results.find(r=>normalizeBarcode(r.rawValue));if(found)return normalizeBarcode(found.rawValue);}catch(_){}}
- const dec=getReader();if(!dec)return null;try{const src=new Image();src.src=c.toDataURL('image/png');await src.decode();const result=await dec.decodeFromImageElement(src);return normalizeBarcode(result.getText());}catch(_){return null;}
+async function barcodeFrame(c){if(!c)return null;
+ if(window.BarcodeDetector){try{
+  const supported=typeof BarcodeDetector.getSupportedFormats==='function'?await BarcodeDetector.getSupportedFormats():scanFormats;
+  const formats=scanFormats.filter(x=>supported.includes(x));
+  if(formats.length){const detector=new BarcodeDetector({formats}),results=await detector.detect(c);
+   const matches=results.map(r=>scanIdentity(r.rawValue,r.format)).filter(Boolean);
+   if(matches.length){if(matches.some(x=>!sameCode(x.code,matches[0].code)))return null;return matches.find(x=>x.kind==='gs1')||matches[0];}}
+ }catch(_){}}
+ const dec=getReader();if(!dec)return null;try{
+  const src=new Image();src.src=c.toDataURL('image/png');await src.decode();const result=await dec.decodeFromImageElement(src);
+  const format=ZXing.BarcodeFormat[result.getBarcodeFormat()]?.toLowerCase();
+  if(!scanFormats.includes(format))return null;
+  const parsed=scanIdentity(result.getText(),format);if(parsed)return parsed;
+  // An unrelated QR next to an EAN must not block ordinary barcode lookup.
+  if(format==='qr_code'||format==='data_matrix'){const linear=await getReader(true).decodeFromImageElement(src);return scanIdentity(linear.getText(),ZXing.BarcodeFormat[linear.getBarcodeFormat()]?.toLowerCase());}
+  return null;
+ }catch(_){return null;}
 }
-async function startCamera(){if(photoBusy){stopPhotoWork();if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();}stopCamera();const token=++cameraToken;if(!navigator.mediaDevices?.getUserMedia){setStatus('scanStatus','Живой сканер недоступен. Сделайте фото штрихкода.','warn');$('cameraFile').click();return;}try{
- const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});if(token!==cameraToken){s.getTracks().forEach(t=>t.stop());return;}stream=s;$('liveScanner').hidden=false;$('video').srcObject=s;await $('video').play();if(token!==cameraToken)return;setStatus('scanStatus','Наведите камеру на штрихкод, держите его в рамке. Можно снять фото ценника.','good');let busy=false;cameraTimer=setInterval(async()=>{if(busy||token!==cameraToken)return;busy=true;try{const code=await barcodeFrame(readFrame($('video')));if(code&&token===cameraToken){stopCamera();setStatus('scanStatus','Штрихкод распознан: '+code,'good');lookup(code).then(revealResults);}}finally{busy=false;}},500);
+async function startCamera(){if(photoBusy){stopPhotoWork();if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();}stopCamera();showScanMetadata(null);const token=++cameraToken;if(!navigator.mediaDevices?.getUserMedia){setStatus('scanStatus','Живой сканер недоступен. Сделайте фото штрихкода.','warn');$('cameraFile').click();return;}try{
+ const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});if(token!==cameraToken){s.getTracks().forEach(t=>t.stop());return;}stream=s;$('liveScanner').hidden=false;$('video').srcObject=s;await $('video').play();if(token!==cameraToken)return;setStatus('scanStatus','Наведите камеру на штрихкод, товарный QR или DataMatrix. Можно снять фото ценника.','good');let busy=false;cameraTimer=setInterval(async()=>{if(busy||token!==cameraToken)return;busy=true;try{const result=await barcodeFrame(readFrame($('video')));if(result&&token===cameraToken){stopCamera();showScanMetadata(result);setStatus('scanStatus','Штрихкод распознан: '+result.code,'good');lookup(result.code).then(revealResults);}}finally{busy=false;}},500);
  }catch(e){if(token!==cameraToken)return;stopCamera();setStatus('scanStatus','Нет доступа к живой камере. Разрешите её в Safari или снимите фото через кнопку «Фото товара / цены».','warn');}
 }
 async function timedRecognition(worker,canvas,ms,wordData=false){let timer;try{return await Promise.race([worker.recognize(canvas,{},wordData?{tsv:true}:undefined),new Promise((_,reject)=>{timer=setTimeout(()=>{worker._cmTimedOut=true;worker.terminate().catch(()=>{});reject(Error('OCR timeout'));},ms);})]);}finally{clearTimeout(timer);}}
@@ -467,8 +566,8 @@ function applyPhotoFields(text,knownCode=null,assessment=null){
  if(f.prices.length){list.append(el('span','subnote','Проверьте цену упаковки и нажмите для подтверждения'));for(const price of f.prices){const button=el('button','',money(price));button.type='button';button.onclick=()=>{$('shelfPrice').value=String(price);list.querySelectorAll('button').forEach(b=>b.classList.toggle('selected',b===button));renderAll();saveDraft();};list.append(button);}}else{list.append(el('span','subnote','Цена упаковки не распознана. Введите её вручную.'));}
  renderAll();saveDraft();return f;
 }
-function clearScanForPhoto(){photoSuggestions=[];extraPhotoSuggestions=[];if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();state={product:null,code:'',catalogId:'',identityOnly:false,metadataExcluded:false,observations:[],offers:[],observationStatus:'',lookupStatus:'',lookupKind:'neutral'};for(const k of ids.filter(k=>k!=='liveCity'))$(k).value=k==='unit'?'g':'';renderProduct();renderAll();saveDraft();$('productDetails').open=true;}
-async function recognizePhoto(file,retry=false){if(!file)return;if(!retry){activePhotoFile=file;photoRotation=0;photoZoom=false;photoFocus={x:.5,y:.53};uiText($('zoomPhoto'), '⌖ Крупнее этикетка');}if(activeWorker){activeWorker.terminate().catch(()=>{});activeWorker=null;}stopCamera();clearScanForPhoto();const token=++photoToken;photoBusy=true;if(photoUrl)URL.revokeObjectURL(photoUrl);photoUrl=URL.createObjectURL(file);$('previewImage').src=photoUrl;$('imagePreview').hidden=false;$('photoTools').hidden=false;$('rotatePhoto').disabled=true;$('zoomPhoto').disabled=true;$('ocrReview').hidden=true;setStatus('scanStatus','Открываем фото и проверяем штрихкод…');try{const img=await decodePhoto(file,photoUrl);if(token!==photoToken)return;const canvas=transformPhoto(img);if(!canvas)throw Error('image');/* The decoded canvas also works when WebKit cannot render the original blob/HEIC URL. */const previewFrame=readFrame(canvas,1500);if(previewFrame)$('previewImage').src=previewFrame.toDataURL('image/jpeg',.86);const code=await barcodeFrame(readFrame(canvas,1500));let codeTask=null;if(token!==photoToken)return;if(code){setStatus('scanStatus','Штрихкод распознан. Ищем товар, а текст ценника проверяем отдельно.','good');codeTask=lookup(code);}
+function clearScanForPhoto(){showScanMetadata(null);photoSuggestions=[];extraPhotoSuggestions=[];if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();state={product:null,code:'',catalogId:'',identityOnly:false,metadataExcluded:false,observations:[],offers:[],observationStatus:'',lookupStatus:'',lookupKind:'neutral'};for(const k of ids.filter(k=>k!=='liveCity'))$(k).value=k==='unit'?'g':'';renderProduct();renderAll();saveDraft();$('productDetails').open=true;}
+async function recognizePhoto(file,retry=false){if(!file)return;if(!retry){activePhotoFile=file;photoRotation=0;photoZoom=false;photoFocus={x:.5,y:.53};uiText($('zoomPhoto'), '⌖ Крупнее этикетка');}if(activeWorker){activeWorker.terminate().catch(()=>{});activeWorker=null;}stopCamera();clearScanForPhoto();const token=++photoToken;photoBusy=true;if(photoUrl)URL.revokeObjectURL(photoUrl);photoUrl=URL.createObjectURL(file);$('previewImage').src=photoUrl;$('imagePreview').hidden=false;$('photoTools').hidden=false;$('rotatePhoto').disabled=true;$('zoomPhoto').disabled=true;$('ocrReview').hidden=true;setStatus('scanStatus','Открываем фото и проверяем штрихкод…');try{const img=await decodePhoto(file,photoUrl);if(token!==photoToken)return;const canvas=transformPhoto(img);if(!canvas)throw Error('image');/* The decoded canvas also works when WebKit cannot render the original blob/HEIC URL. */const previewFrame=readFrame(canvas,1500);if(previewFrame)$('previewImage').src=previewFrame.toDataURL('image/jpeg',.86);const result=await barcodeFrame(readFrame(canvas,1500));const code=result?.code||null;let codeTask=null;if(token!==photoToken)return;if(code){showScanMetadata(result);setStatus('scanStatus','Штрихкод распознан. Ищем товар, а текст ценника проверяем отдельно.','good');codeTask=lookup(code);}
  else setStatus('scanStatus','Штрихкод не найден. Распознаём текст (первый запуск может занять время)…');
  let worker;try{const engine=await loadTesseract();if(token!==photoToken)return;worker=await engine.createWorker(['eng','ukr','rus'],1,{workerPath:new URL('./vendor/worker.min.js',location.href).href,corePath:new URL('./vendor/tesseract-core-lstm.wasm.js',location.href).href,langPath:new URL('./vendor/lang',location.href).href,workerBlobURL:false,logger:m=>{if(token!==photoToken)return;if(m.status==='recognizing text')setStatus('scanStatus','Распознаём текст: '+Math.round(m.progress*100)+'%');}});if(token!==photoToken)return;activeWorker=worker;const ocrStart=performance.now(),readings=[];
  const run=async(source,mode,timeout)=>{if(worker._cmTimedOut||token!==photoToken)return;await worker.setParameters({tessedit_pageseg_mode:mode});const r=await timedRecognition(worker,source,timeout,true).catch(()=>null);if(r&&token===photoToken)readings.push({text:String(r.data.text||'').trim().slice(0,2500),confidence:Number(r.data.confidence)||0,words:localOCRWords(r.data.tsv)});};
@@ -633,10 +732,10 @@ photoPreview.addEventListener('touchstart',e=>{const t=e.touches[0];photoTouchOr
 photoPreview.addEventListener('touchcancel',()=>{photoTouchOrigin=null;},{passive:true});
 photoPreview.addEventListener('touchend',e=>{const t=e.changedTouches[0],origin=photoTouchOrigin;photoTouchOrigin=null;if(origin&&t&&Math.hypot(t.clientX-origin.x,t.clientY-origin.y)<=12&&focusPhotoAt(photoPreview,t.clientX,t.clientY))e.preventDefault();},{passive:false});
 photoPreview.addEventListener('click',e=>focusPhotoAt(photoPreview,e.clientX,e.clientY));
-$('rotatePhoto').onclick=()=>{if(activePhotoFile){photoRotation=(photoRotation+90)%360;photoFocus={x:.5,y:.53};recognizePhoto(activePhotoFile,true);}};$('zoomPhoto').onclick=()=>{if(activePhotoFile){photoZoom=!photoZoom;uiText($('zoomPhoto'), photoZoom?'⌖ Весь кадр':'⌖ Крупнее этикетка');recognizePhoto(activePhotoFile,true);}};$('removePhoto').onclick=()=>{const pending=photoBusy;stopPhotoWork();if(pending){if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();state.observations=[];state.observationStatus='';renderAll();}photoSuggestions=[];extraPhotoSuggestions=[];activePhotoFile=null;photoRotation=0;photoZoom=false;$('photoTools').hidden=true;uiText($('zoomPhoto'), '⌖ Крупнее этикетка');if(photoUrl)URL.revokeObjectURL(photoUrl);photoUrl=null;$('previewImage').removeAttribute('src');$('imagePreview').hidden=true;$('ocrReview').hidden=true;$('ocrText').value='';setStatus('scanStatus','Фото удалено.');};
-$('useOcr').onclick=async()=>{const text=$('ocrText').value.trim();if(!text)return;const f=applyPhotoFields(text);if(f.code)await lookup(f.code);else if(f.name.length>=3){$('barcode').value='';state.code='';state.product=null;renderProduct();await refreshLive('',true);}else {setStatus('scanStatus','Не удалось выделить название товара. Введите его вручную.','warn');return;}revealPhotoResults();};
+$('rotatePhoto').onclick=()=>{if(activePhotoFile){photoRotation=(photoRotation+90)%360;photoFocus={x:.5,y:.53};recognizePhoto(activePhotoFile,true);}};$('zoomPhoto').onclick=()=>{if(activePhotoFile){photoZoom=!photoZoom;uiText($('zoomPhoto'), photoZoom?'⌖ Весь кадр':'⌖ Крупнее этикетка');recognizePhoto(activePhotoFile,true);}};$('removePhoto').onclick=()=>{showScanMetadata(null);const pending=photoBusy;stopPhotoWork();if(pending){if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();state.observations=[];state.observationStatus='';renderAll();}photoSuggestions=[];extraPhotoSuggestions=[];activePhotoFile=null;photoRotation=0;photoZoom=false;$('photoTools').hidden=true;uiText($('zoomPhoto'), '⌖ Крупнее этикетка');if(photoUrl)URL.revokeObjectURL(photoUrl);photoUrl=null;$('previewImage').removeAttribute('src');$('imagePreview').hidden=true;$('ocrReview').hidden=true;$('ocrText').value='';setStatus('scanStatus','Фото удалено.');};
+$('useOcr').onclick=async()=>{showScanMetadata(null);const text=$('ocrText').value.trim();if(!text)return;const f=applyPhotoFields(text);if(f.code)await lookup(f.code);else if(f.name.length>=3){$('barcode').value='';state.code='';state.product=null;renderProduct();await refreshLive('',true);}else {setStatus('scanStatus','Не удалось выделить название товара. Введите его вручную.','warn');return;}revealPhotoResults();};
 $('barcodeForm').onsubmit=e=>{e.preventDefault();stopPhotoWork();lookup(val('barcode')).then(revealResults);};
-$('barcode').oninput=()=>{resetMarketplace();if(photoBusy){stopPhotoWork();if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();setStatus('scanStatus','Распознавание остановлено. Продолжите ввод вручную.','neutral');}if(state.catalogId||state.code&&!sameCode(normalizeBarcode(val('barcode')),state.code)){if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();state.product=null;state.code='';state.catalogId='';state.identityOnly=false;state.metadataExcluded=false;state.observations=[];state.offers=[];state.lookupStatus='';state.observationStatus='';for(const k of ['productName','brand','packLabel','quantity','shelfPrice','category'])$(k).value='';$('unit').value='g';renderProduct();photoToken++;setStatus('lookupStatus','Новый штрихкод. Нажмите «Найти», чтобы выполнить поиск.','neutral');renderAll();saveDraft();}};
+$('barcode').oninput=()=>{showScanMetadata(null);resetMarketplace();if(photoBusy){stopPhotoWork();if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();setStatus('scanStatus','Распознавание остановлено. Продолжите ввод вручную.','neutral');}if(state.catalogId||state.code&&!sameCode(normalizeBarcode(val('barcode')),state.code)){if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();state.product=null;state.code='';state.catalogId='';state.identityOnly=false;state.metadataExcluded=false;state.observations=[];state.offers=[];state.lookupStatus='';state.observationStatus='';for(const k of ['productName','brand','packLabel','quantity','shelfPrice','category'])$(k).value='';$('unit').value='g';renderProduct();photoToken++;setStatus('lookupStatus','Новый штрихкод. Нажмите «Найти», чтобы выполнить поиск.','neutral');renderAll();saveDraft();}};
 for(const id of ids.filter(k=>k!=='barcode'))$(id).addEventListener('input',()=>{if(['productName','brand','packLabel','quantity','unit'].includes(id))resetMarketplace();if(photoBusy&&['productName','brand','packLabel','quantity','unit'].includes(id)){stopPhotoWork();if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();setStatus('scanStatus','Распознавание остановлено. Продолжите ввод вручную.','neutral');}if(!normalizeBarcode(val('barcode'))&&['productName','brand','packLabel'].includes(id)){if(state.identityOnly){state.identityOnly=false;state.metadataExcluded=false;}if(state.catalogId){state.catalogId='';state.product=null;state.offers=[];renderProduct();}resetLive();if(id==='productName')photoSuggestions=[];}markProductEdited();renderAll();saveDraft();});
 $('showResults').onclick=()=>{if(!searchQuery()){setStatus('lookupStatus','Укажите название или штрихкод перед поиском.','warn');$('productName').focus();return;}renderAll();$('results').scrollIntoView({behavior:'smooth',block:'start'});if(!state.metadataExcluded&&normalizeBarcode(val('barcode'))&&!state.observations.length&&!state.observationStatus)refreshPrices();if(!liveData)refreshLive();saveDraft();};
 $('queryEditor').onsubmit=e=>{e.preventDefault();const q=val('queryInput');if(q.length<3){if(liveAbort)liveAbort.abort();setStatus('liveStatus','Введите хотя бы три символа названия.','warn');return;}stopPhotoWork();const confirmed=!!(state.product||state.code||state.catalogId);if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();$('barcode').value='';state.code='';state.catalogId='';state.identityOnly=false;state.metadataExcluded=false;state.product=null;state.observations=[];state.observationStatus='';state.lookupStatus='';if(confirmed&&q!==val('productName')){for(const k of ['packLabel','quantity','shelfPrice','category'])$(k).value='';$('unit').value='g';}$('productName').value=q;$('brand').value='';photoSuggestions=[];renderProduct();setStatus('lookupStatus','Уточните название и фасовку вручную.','neutral');renderAll();saveDraft();refreshLive('',true,q);};
