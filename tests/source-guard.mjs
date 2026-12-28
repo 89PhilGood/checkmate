@@ -4,8 +4,8 @@ import vm from 'node:vm';
 import {validGTIN,parsePereplata,CITIES,NETWORKS} from '../backend/pereplata.mjs';
 const a=fs.readFileSync('index.html','utf8'),b=fs.readFileSync('checkmate.html','utf8'),sw=fs.readFileSync('sw.js','utf8');
 assert.equal(a,b,'both entrypoints must be identical');
-for(const script of ['style.css','app.js','i18n.js']){assert.ok(a.includes(script+'?v=21'));assert.ok(sw.includes(script+'?v=21'))}
-assert.ok(sw.includes('checkmate-v21'));assert.ok(a.includes('CHECKMATE · ВЕРСИЯ 0.21'));assert.ok(a.includes('id="basketPage"')&&a.includes('data-tab="basket"'));
+for(const script of ['style.css','app.js','i18n.js']){assert.ok(a.includes(script+'?v=22'));assert.ok(sw.includes(script+'?v=22'))}
+assert.ok(sw.includes('checkmate-v22'));assert.ok(a.includes('CHECKMATE · ВЕРСИЯ 0.22'));assert.ok(a.includes('id="basketPage"')&&a.includes('data-tab="basket"'));
 assert.ok(validGTIN('3017620422003'));assert.ok(validGTIN('4006381333931'));assert.ok(!validGTIN('3017620422004'));assert.ok(!validGTIN('00000000'));
 assert.ok(CITIES.has('kyiv')&&CITIES.has('all'));
 const text='Джерело: Pereplata\nЦіни оновлено 26 грудня 2026 за Києвом. Мережі: всі.\n## Тестовий товар 100 г\nБренд: Test; штрихкод 3017620422003\n'+NETWORKS.map((name,i)=>'- '+name+': '+(10+i)+',50 ₴').join('\n')+'\nСторінка товару: https://pereplata.com.ua/product/123\n\nДешевші аналоги:\n- Товар іншого бренду 80г: 1,50 ₴ за кг, на 20 % дешевше — https://pereplata.com.ua/product/999\n- АТБ: 1,20 ₴ за кг\n## Інший товар 200 г\nБренд: Test; штрихкод 4006381333931\n- АТБ: 3 ₴\nСторінка товару: https://pereplata.com.ua/product/124';
@@ -86,3 +86,40 @@ for(const [value,format] of [
  ['https://example.com/01/'+gsCode+'/10/%3Cscript%3E','qr_code'],
  ['javascript:alert(1)','qr_code']])assert.equal(scan(value,format),null,value);
 console.log('PASS GS1 Digital Link, element strings, exact GTIN, lot, expiry, malformed/advertising QR rejection.');
+
+
+// Exact UI metadata localization, with no changes to raw quote provenance.
+const i18n=fs.readFileSync('i18n.js','utf8');
+const localeCtx=vm.createContext({localStorage:{getItem:()=>null,setItem:()=>{}},navigator:{language:'uk-UA'},document:{body:{},documentElement:{},createTreeWalker:()=>({nextNode:()=>false}),querySelectorAll:()=>[],getElementById:()=>({value:''})},NodeFilter:{SHOW_TEXT:4}});
+vm.runInContext(i18n,localeCtx);
+const evalLocale=(language,expr)=>JSON.parse(JSON.stringify(vm.runInContext('CM_I18N.change('+JSON.stringify(language)+');'+expr,localeCtx)));
+const sourceDate='28 грудня о 17:22',sourceCity='місто Київ',sourceNote='ціна Сходу';
+const expected={
+ uk:['Дані оновлено: 28 грудня о 17:22 (Київ).','місто Київ','ціна Сходу','У кошику: 1 упаковка · додати ще','У кошику: 2 упаковки · додати ще','У кошику: 5 упаковок · додати ще'],
+ ru:['Данные обновлены: 28 декабря в 17:22 (Киев).','город Киев','цена Востока','В корзине: 1 упаковка · добавить ещё','В корзине: 2 упаковки · добавить ещё','В корзине: 5 упаковок · добавить ещё'],
+ en:['Data updated: 28 December at 17:22 (Kyiv).','City of Kyiv','East region price','In basket: 1 pack · add more','In basket: 2 packs · add more','In basket: 5 packs · add more']
+};
+for(const lang of ['uk','ru','en']){
+ assert.deepEqual(evalLocale(lang,'[tr('+JSON.stringify('Данные обновлены: '+sourceDate+' (Киев).')+'),CM_I18N.sourceCity('+JSON.stringify(sourceCity)+'),CM_I18N.sourceNote('+JSON.stringify(sourceNote)+'),...([1,2,5].map(n=>tr("В корзине: "+n+" уп. · добавить ещё")))]'),expected[lang]);
+ for(const value of ['неизвестный срок', '28 грудня невідомо', '31 лютого о 09:12','28 грудня о 25:99','28 грудня о 17:22, уточнити']){
+  assert.equal(evalLocale(lang,'cmSourceDate('+JSON.stringify(value)+','+JSON.stringify(lang)+')'),value);
+ }
+ for(const value of ['невідомий район', 'місто Незнайоме', 'Kyiv (North store only)'])assert.equal(evalLocale(lang,'CM_I18N.sourceCity('+JSON.stringify(value)+')'),value);
+ for(const value of ['умови невідомі','ціна Сходу (акція)', 'Terms fixture', 'ціна іншого регіону'])assert.equal(evalLocale(lang,'CM_I18N.sourceNote('+JSON.stringify(value)+')'),value);
+}
+assert.equal(evalLocale('en','cmSourceDate("26 грудня 2026","en")'),'26 December 2026');
+assert.equal(evalLocale('ru','cmSourceDate("29 лютого 2024 об 11:08","ru")'),'29 февраля 2024 в 11:08');
+assert.equal(evalLocale('en','cmSourceDate("29 лютого 2025 о 11:08","en")'),'29 лютого 2025 о 11:08');
+assert.equal(evalLocale('en','CM_I18N.sourceCity("Київ")'),'Kyiv');
+assert.equal(evalLocale('ru','CM_I18N.sourceCity("місто Дніпро")'),'город Днепр');
+assert.equal(evalLocale('en','CM_I18N.sourceNote("ціни Заходу · Terms fixture")'),'West region prices · Terms fixture');
+assert.equal(evalLocale('uk','CM_I18N.sourceNote("цена Востока")'),'ціна Сходу');
+assert.equal(evalLocale('ru','CM_I18N.sourceNote("регіональна ціна")'),'региональная цена');
+for(const count of [1,2,4,5,11,14,21,22,25,99]){
+ const end=count%10,teens=count%100>=11&&count%100<=14,word=!teens&&end===1?'упаковка':!teens&&end>=2&&end<=4?'упаковки':'упаковок';
+ assert.equal(evalLocale('ru','tr("В корзине: '+count+' уп. · добавить ещё")'),'В корзине: '+count+' '+word+' · добавить ещё');
+ assert.equal(evalLocale('uk','tr("В корзине: '+count+' уп. · добавить ещё")'),'У кошику: '+count+' '+word+' · додати ще');
+ assert.equal(evalLocale('en','tr("В корзине: '+count+' уп. · добавить ещё")'),'In basket: '+count+' '+(count===1?'pack':'packs')+' · add more');
+}
+assert.equal(sourceDate,'28 грудня о 17:22');assert.equal(sourceCity,'місто Київ');assert.equal(sourceNote,'ціна Сходу');
+console.log('PASS UA/RU/EN exact source dates, known city/region captions, unknown raw fallback, pack grammar and unchanged raw metadata.');

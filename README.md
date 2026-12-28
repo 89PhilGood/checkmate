@@ -45,3 +45,7 @@ The camera and photo scanner accept GS1 Digital Link QR and structured GS1 DataM
 ## v21 catalog freshness
 
 Catalog prices must have a valid source retrieval timestamp on the current Kyiv calendar day, in addition to the source's current-day flag. On date rollover the last snapshot is shown as unconfirmed, not a current price; stale quotes cannot enter basket totals. Old basket snapshots without provenance are cleared once without removing products or quantities. Refresh is manual and uses the free catalog; midnight never starts additional marketplace queries.
+
+## v22 source-language display
+
+Known Ukrainian source date/city captions and regional price notes are localized in the selected interface language. Unknown source wording remains unchanged and raw metadata stays available on the label. Package counts use the correct singular/plural forms in all three languages. No price, identity, freshness or regional comparison rules change.
