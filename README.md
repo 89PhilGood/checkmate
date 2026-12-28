@@ -41,3 +41,7 @@ Basket counts use short, localized labels. “Add another item” starts a fresh
 
 ## v20 GS1 retail 2D codes
 The camera and photo scanner accept GS1 Digital Link QR and structured GS1 DataMatrix codes. Validated GTINs go through the existing exact-product lookup; supported batch and expiry fields are shown locally only and are never sent to price services. Non-product QR codes are ignored. The app never opens a decoded URL. Existing EAN/UPC fallback remains available.
+
+## v21 catalog freshness
+
+Catalog prices must have a valid source retrieval timestamp on the current Kyiv calendar day, in addition to the source's current-day flag. On date rollover the last snapshot is shown as unconfirmed, not a current price; stale quotes cannot enter basket totals. Old basket snapshots without provenance are cleared once without removing products or quantities. Refresh is manual and uses the free catalog; midnight never starts additional marketplace queries.

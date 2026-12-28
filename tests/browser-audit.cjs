@@ -61,6 +61,38 @@ if(engine==='chromium'){
 
  }finally{await ctx.close()}
 }
+// Actual UI: a page open across Kyiv midnight must never relabel yesterday's price as today's basket snapshot.
+for(const lang of ['uk','ru','en']){
+ const c=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'}),p=await c.newPage();let marketCalls=0,requests=0,mode='fresh',now='2026-12-27T21:59:00Z';const errors=[];
+ try{
+ p.on('pageerror',e=>errors.push(e.message));await p.clock.install({time:new Date('2026-12-27T21:59:00Z')});
+ await p.addInitScript(lang=>{if(!localStorage.getItem('checkmate.locale.v1'))localStorage.setItem('checkmate.locale.v1',lang);},lang);
+ await p.route('**/*',async r=>{const u=new URL(r.request().url());if(u.pathname==='/api/live-prices'){requests++;const retrievedAt=mode==='missing'?undefined:mode==='bad'?'invalid':mode==='future'?'2027-01-01T00:00:00Z':mode==='stale'?'2026-12-27T21:59:00Z':now;return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{products:[exact],isToday:true,retrievedAt,updated:mode==='fresh'?'latest fixture':'prior fixture',city:'Київ',source:'Pereplata',currency:'UAH'}});}
+ if(u.pathname==='/api/marketplace-prices'){marketCalls++;return r.fulfill({status:503,json:{error:'fixture blocked'}});}
+ if(r.request().url().startsWith(base)||['blob:','data:'].includes(u.protocol))return r.continue();
+ if(u.hostname==='world.openfoodfacts.org'&&u.pathname.includes('/product/'))return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{status:1,product:facts}});
+ return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{items:[],hits:[],products:[]}});});
+ await p.goto(base);await p.locator('#barcode').fill(code);await p.locator('#barcodeForm button').click();await p.locator('#liveResults .basket-add').waitFor();
+ assert.equal(await p.evaluate(()=>basketDay()),'2026-12-27');assert.equal(await p.evaluate(()=>catalogFresh(liveData)),true);
+ assert.equal(await p.locator('#liveResults .best-tag').count(),1);
+ const before=await p.locator('#liveResults .live-best').innerText();assert.ok(before.includes(await p.evaluate(()=>tr('Лучшая цена каталога сегодня · без доставки'))));
+ await p.clock.fastForward(120000);now='2026-12-27T22:01:00Z';assert.equal(await p.evaluate(()=>basketDay()),'2026-12-28');assert.equal(await p.evaluate(()=>catalogFresh(liveData)),false);
+ await p.locator('#liveResults .stale-catalog').waitFor();assert.equal(await p.locator('#liveResults .best-tag').count(),0);
+ assert.equal(await p.locator('#liveStatus').innerText(),await p.evaluate(()=>tr('Цены не подтверждены на сегодня. Показан последний снимок; обновите поиск.')));
+ assert.ok((await p.locator('#liveResults .live-best').innerText()).includes(await p.evaluate(()=>tr('Лучшая цена последнего снимка · без доставки'))));
+ assert.equal(await p.locator('#liveStatus').getAttribute('class'),'status warn');
+ await p.locator('#liveResults .live-best').scrollIntoViewIfNeeded();if(lang==='uk')await p.screenshot({path:path.join(out,'midnight-stale-'+engine+'.png')});
+ await p.locator('#liveResults .basket-add').click();await p.locator('[data-tab=basket]').click();
+ assert.equal(await p.evaluate(()=>basket.items[0].snapshot),null);assert.equal(await p.locator('#basketStores .basket-store').count(),0);
+ for(const next of ['stale','missing','bad','future']){mode=next;await p.locator('#refreshBasket').click();await p.waitForFunction(()=>!document.getElementById('refreshBasket').disabled);assert.equal(await p.evaluate(()=>basket.items[0].snapshot),null,next);assert.equal(await p.locator('#basketStores .basket-store').count(),0,next);}
+ mode='fresh';await p.locator('#refreshBasket').click();await p.waitForFunction(()=>!document.getElementById('refreshBasket').disabled);assert.ok(await p.locator('#basketStores .basket-store').count()>0);
+ assert.equal(await p.evaluate(()=>basket.items[0].snapshot.schema),3);assert.equal(await p.evaluate(()=>basket.items[0].snapshot.day),'2026-12-28');
+ await p.reload();await p.locator('#basketItems .basket-item').waitFor();assert.ok(await p.locator('#basketStores .basket-store').count()>0);
+ await p.evaluate(()=>{basket.items[0].snapshot.schema=2;delete basket.items[0].snapshot.retrievedAt;saveBasket()});await p.reload();await p.locator('#basketItems .basket-item').waitFor();
+ assert.equal(await p.locator('#basketStores .basket-store').count(),0);assert.equal(await p.evaluate(()=>basket.items[0].count),1);assert.equal(await p.evaluate(()=>basket.items[0].snapshot),null);assert.equal(marketCalls,0);assert.deepEqual(errors,[]);
+ console.log('PASS Kyiv midnight stale prices, missing/malformed/future timestamps, migration and recovery',engine,lang,requests);
+ }finally{await c.close();}
+}
 for(const [name,width,height,ua,lang] of profiles){
 const c=await browser.newContext({viewport:{width,height},...(ua?{userAgent:ua}:{}),isMobile:!!ua,hasTouch:!!ua,deviceScaleFactor:1,serviceWorkers:'block',reducedMotion:'reduce'}),p=await c.newPage(),errors=[];let priceCalls=0,marketCalls=0,basketFail=false,requestedNames=[],basketConflict=false,dialogChoice='accept',dialogs=0,pauseBasketOther=false,releaseBasketOther=null;
 try{
@@ -70,7 +102,7 @@ await p.route('**/*',async r=>{
 const u=new URL(r.request().url());
 if(u.protocol==='blob:'||u.protocol==='data:')return r.continue(); // Local preview bytes; not a provider request.
 if(u.pathname==='/api/marketplace-prices'){marketCalls++;const q=u.searchParams.get('q')||'';if(q.toLowerCase().includes('quota fixture'))return r.fulfill({status:429,json:{error:'free_limit_reached'}});const relevant=/novaflair/i.test(q);return r.fulfill({json:{offers:relevant?[{id:'12345',market:'prom',title:'Novaflair Air Mist Cotton 185 мл',brand:'Novaflair',seller:'Fixture seller',price:350,currency:'UAH',link:'https://prom.ua/ua/p12345-fixture.html',available:true,from:false},{id:'23456',market:'rozetka',title:'Novaflair Cotton 300 мл',brand:'Novaflair',seller:'Fixture seller',price:275,currency:'UAH',link:'https://rozetka.com.ua/ua/23456/p23456/',available:false,from:false},{id:'34567',market:'hotline',title:'Novaflair Air Mist Cotton 185 мл',brand:'Novaflair',seller:'',price:320,currency:'UAH',link:'https://hotline.ua/ua/household-air-fresheners/novaflair-cotton/',available:null,from:true,offersCount:3,fetchedAt:'2026-12-26T12:00:00Z'},{id:'999',market:'prom',title:'Wrong brand Novaflair knock-off',brand:'Glade',seller:'Wrong',price:1,currency:'UAH',link:'https://prom.ua/ua/p999-wrong.html',available:true}]:[],checkedAt:'2026-12-27T05:26:58Z',cached:false,partial:false,sourceStatus:[{market:'prom',available:true,upstreamCached:false},{market:'rozetka',available:true,upstreamCached:false}]}});}
-if(u.pathname==='/api/live-prices'){priceCalls++;const requested=u.searchParams.get('code'),q=u.searchParams.get('q');if(q){requestedNames.push(q);if(/novaflair/i.test(q)){const matching={title:'Novaflair Cotton Mist 200 мл',brand:'Novaflair',productId:'125',link:'https://pereplata.com.ua/product/125',offers:[{store:'Auchan',price:20}]};const unrelated={...matching,brand:'Glade',title:'Glade Cotton Mist 200 мл',productId:'126'};return r.fulfill({json:{products:u.searchParams.get('city')==='all'?[unrelated,matching]:[unrelated],isToday:true,updated:'26 грудня 2026',city:u.searchParams.get('city')==='all'?'Україна':'Київ',source:'Pereplata',currency:'UAH'}});}}if(pauseBasketOther&&requested===other)await new Promise(resolve=>releaseBasketOther=resolve);if(basketFail&&requested===other)return r.fulfill({status:503,body:'unavailable'});return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{products:requested===code?[wrong,basketConflict?{...exact,title:'Test Product 200 г'}:exact]:requested===other?[second]:[],isToday:true,updated:'26 грудня 2026',city:'Київ',source:'Pereplata',currency:'UAH'}});}
+if(u.pathname==='/api/live-prices'){priceCalls++;const requested=u.searchParams.get('code'),q=u.searchParams.get('q');if(q){requestedNames.push(q);if(/novaflair/i.test(q)){const matching={title:'Novaflair Cotton Mist 200 мл',brand:'Novaflair',productId:'125',link:'https://pereplata.com.ua/product/125',offers:[{store:'Auchan',price:20}]};const unrelated={...matching,brand:'Glade',title:'Glade Cotton Mist 200 мл',productId:'126'};return r.fulfill({json:{products:u.searchParams.get('city')==='all'?[unrelated,matching]:[unrelated],isToday:true,retrievedAt:new Date().toISOString(),updated:'26 грудня 2026',city:u.searchParams.get('city')==='all'?'Україна':'Київ',source:'Pereplata',currency:'UAH'}});}}if(pauseBasketOther&&requested===other)await new Promise(resolve=>releaseBasketOther=resolve);if(basketFail&&requested===other)return r.fulfill({status:503,body:'unavailable'});return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{products:requested===code?[wrong,basketConflict?{...exact,title:'Test Product 200 г'}:exact]:requested===other?[second]:[],isToday:true,retrievedAt:new Date().toISOString(),updated:'26 грудня 2026',city:'Київ',source:'Pereplata',currency:'UAH'}});}
 if(r.request().url().startsWith(base))return r.continue();
 if(u.hostname==='prices.openfoodfacts.org')return r.fulfill({headers:{'access-control-allow-origin':'*'},json:{items:[]}});
 if(u.hostname==='world.openfoodfacts.org'&&u.pathname.includes('/product/'))return r.fulfill({headers:{'access-control-allow-origin':'*'},json:u.pathname.endsWith(code)?{status:1,product:basketConflict?{...facts,quantity:'200 г',product_quantity:200}:facts}:{status:0}});
