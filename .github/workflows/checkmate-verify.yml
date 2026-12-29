@@ -28,6 +28,8 @@ jobs:
           npx playwright install --with-deps chromium webkit
       - name: GS1 QR, DataMatrix and barcode regression
         run: node tests/gs1-audit.cjs
+      - name: OCR status recovery regression
+        run: node tests/ocr-status-audit.cjs
       - name: Mobile and desktop workflow regression
         run: node tests/browser-audit.cjs
       - name: UI screenshots

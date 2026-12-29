@@ -49,3 +49,7 @@ Catalog prices must have a valid source retrieval timestamp on the current Kyiv 
 ## v22 source-language display
 
 Known Ukrainian source date/city captions and regional price notes are localized in the selected interface language. Unknown source wording remains unchanged and raw metadata stays available on the label. Package counts use the correct singular/plural forms in all three languages. No price, identity, freshness or regional comparison rules change.
+
+## v23 photo status recovery
+
+An edited/cleared invalid barcode no longer leaves its validation warning on the next photo. A new gallery capture replaces the matched-product status with explicitly unconfirmed name/package guidance. OCR reports that extraction finished and asks for confirmation while the separate catalogue status owns network progress and outcomes; an OCR-only suggestion never becomes an exact product or price match. English, Ukrainian and Russian strings are included. The synthetic LUMIVERA fixture exercises real bundled OCR on Chromium and deterministic candidate/empty/unavailable catalogues, without external or paid providers.
