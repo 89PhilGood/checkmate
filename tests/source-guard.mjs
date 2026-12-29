@@ -4,8 +4,8 @@ import vm from 'node:vm';
 import {validGTIN,parsePereplata,CITIES,NETWORKS} from '../backend/pereplata.mjs';
 const a=fs.readFileSync('index.html','utf8'),b=fs.readFileSync('checkmate.html','utf8'),sw=fs.readFileSync('sw.js','utf8');
 assert.equal(a,b,'both entrypoints must be identical');
-for(const script of ['style.css','app.js','i18n.js']){assert.ok(a.includes(script+'?v=23'));assert.ok(sw.includes(script+'?v=23'))}
-assert.ok(sw.includes('checkmate-v23'));assert.ok(a.includes('CHECKMATE · ВЕРСИЯ 0.23'));assert.ok(a.includes('id="basketPage"')&&a.includes('data-tab="basket"'));
+for(const script of ['style.css','app.js','i18n.js']){assert.ok(a.includes(script+'?v=24'));assert.ok(sw.includes(script+'?v=24'))}
+assert.ok(sw.includes('checkmate-v24'));assert.ok(a.includes('CHECKMATE · ВЕРСИЯ 0.24'));assert.ok(a.includes('id="basketPage"')&&a.includes('data-tab="basket"'));
 assert.ok(validGTIN('3017620422003'));assert.ok(validGTIN('4006381333931'));assert.ok(!validGTIN('3017620422004'));assert.ok(!validGTIN('00000000'));
 assert.ok(CITIES.has('kyiv')&&CITIES.has('all'));
 const text='Джерело: Pereplata\nЦіни оновлено 26 грудня 2026 за Києвом. Мережі: всі.\n## Тестовий товар 100 г\nБренд: Test; штрихкод 3017620422003\n'+NETWORKS.map((name,i)=>'- '+name+': '+(10+i)+',50 ₴').join('\n')+'\nСторінка товару: https://pereplata.com.ua/product/123\n\nДешевші аналоги:\n- Товар іншого бренду 80г: 1,50 ₴ за кг, на 20 % дешевше — https://pereplata.com.ua/product/999\n- АТБ: 1,20 ₴ за кг\n## Інший товар 200 г\nБренд: Test; штрихкод 4006381333931\n- АТБ: 3 ₴\nСторінка товару: https://pereplata.com.ua/product/124';
@@ -123,3 +123,12 @@ for(const count of [1,2,4,5,11,14,21,22,25,99]){
 }
 assert.equal(sourceDate,'28 грудня о 17:22');assert.equal(sourceCity,'місто Київ');assert.equal(sourceNote,'ціна Сходу');
 console.log('PASS UA/RU/EN exact source dates, known city/region captions, unknown raw fallback, pack grammar and unchanged raw metadata.');
+const hc=vm.createContext({});
+vm.runInContext(slice('function n(value)','const money=')+slice('function mass(','function sourcePack(')+slice('function historyDay(','const LOCAL_PRICE_HISTORY='),hc);
+const checkHistory=(body)=>JSON.parse(JSON.stringify(vm.runInContext(body,hc)));
+assert.equal(checkHistory("historyDay('2026-02-30')"),null);
+assert.equal(checkHistory("historyPack({quantity:'100 g',product_quantity:200,product_quantity_unit:'g'})"),null);
+assert.equal(checkHistory("historyLocation({location:{id:1,osm_address_city:'Київ',osm_address_country_code:'pl'}})"),null);
+const resultHistory=checkHistory(`(()=>{const code='3017620422003',pack={kind:'mass',base:100},location={id:'1',city:'Київ'},row=(date,price,discount=false,loc=location)=>({date,price,store:'Fixture',history:{code,pack,location:loc,discount}});const rows=[row('2026-12-01',100),row('2026-12-11',120),row('2026-12-21',110),row('2026-12-29',88,true),row('2026-12-29',88,true),row('2026-12-13',1,false,{id:'2',city:'Київ'}),row('2026-12-30',1),row('2026-11-29',1),row('2026-12-16',999),row('2026-12-16',1000)];return [historyGroups(rows,code,pack,'2026-12-29')[0],historyGroups(rows,code,pack,'2026-12-30')[0],historyGroups([...rows,row('2026-12-29',1,true)],code,pack,'2026-12-29')[0]]})()`);
+assert.equal(resultHistory[0].comparison,20);assert.equal(resultHistory[0].median,110);assert.equal(resultHistory[0].points.length,4);assert.equal(resultHistory[0].conflicts,1);assert.equal(resultHistory[1].comparison,null);assert.equal(resultHistory[2].comparison,null);
+console.log('PASS 30-day same-GTIN price history: duplicate-day, conflict, date, package, location, median and current-day assessment.');

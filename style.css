@@ -70,3 +70,17 @@ html.cm-standalone .app{padding-top:calc(var(--cm-status-top) + 14px)}
 
 /* Last-known catalogue snapshots are reference prices, not current offers. */
 .live-prices .stale-catalog .live-best{background:linear-gradient(105deg,#342d21,#3d3525);border-color:#96784a}.stale-catalog .live-best strong,.stale-catalog .live-offer .price-main{color:var(--warn)}.stale-catalog .live-best div{color:#f1dcb6}.stale-catalog .candidate-match{background:#392f23;color:var(--warn)}
+
+/* Price evidence: discrete date bars, no invented lines through missing days. */
+.price-history{margin:14px 0;padding:14px;border:1px solid var(--stroke);border-radius:16px;background:var(--panel2);min-width:0}
+.price-history h4{margin:0 0 10px;color:var(--lime);font-size:1rem}
+.price-history select{max-width:100%;width:100%;margin:5px 0 8px}
+.price-history select[hidden]{display:none}
+.history-bars{display:grid;gap:7px;margin:12px 0;max-height:340px;overflow:auto}
+.history-row{display:grid;grid-template-columns: minmax(70px,auto) minmax(12px,1fr) minmax(75px,auto);align-items:center;gap:8px;min-width:0;font-size:.78rem;font-variant-numeric:tabular-nums}
+.history-track{height:10px;background:var(--stroke);border-radius:9px;overflow:hidden}
+.history-fill{height:100%;display:block;background:var(--green);border-radius:9px}
+.history-fill.promo{background:var(--lime)}
+.history-date{color:var(--muted)}.history-value{text-align:right;overflow-wrap:anywhere}.history-value small{display:block;color:var(--lime)}
+.history-baseline{display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap}
+.history-percent{display:block;margin-top:5px;font-size:1.25rem}
