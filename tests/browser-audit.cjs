@@ -1,4 +1,5 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),http=require('node:http'),path=require('node:path'),{chromium,webkit}=require('playwright');
+require('node:child_process').execFileSync(process.execPath,[require('node:path').join(__dirname,'package-compare-audit.cjs')],{stdio:'inherit'});
 const root=process.cwd(),out=path.join(root,'audit-screenshots');fs.mkdirSync(out,{recursive:true});
 const server=http.createServer((req,res)=>{
  const rel=decodeURIComponent(new URL(req.url,'http://localhost').pathname).replace(/^\/+/, '')||'index.html',f=path.resolve(root,rel);

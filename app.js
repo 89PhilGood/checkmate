@@ -782,7 +782,9 @@ $('refreshBasket').onclick=refreshBasket;
 function checkBasketDay(){const day=basketDay();if(day!==lastBasketDay){lastBasketDay=day;basketMessage='';if(liveData)renderLive();if(!$('basketPage').hidden)renderBasket();}}
 document.addEventListener('visibilitychange',checkBasketDay);setInterval(checkBasketDay,60000);
 
-function switchTab(tab){if(!['scan','basket','history','info'].includes(tab))tab='scan';stopCamera();for(const t of ['scan','basket','history','info'])$(t+'Page').hidden=t!==tab;document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab));if(tab==='history')renderHistory();if(tab==='basket'){renderBasket();}else if(tab==='scan'){renderLive();}if(location.hash!=='#'+tab)history.replaceState(null,'','#'+tab);window.scrollTo({top:0,behavior:'instant'});}
+let deferredScanRefresh=false;
+function resumeStoredScan(){if(state.code&&!state.identityOnly&&!state.metadataExcluded)refreshLive(state.code);else if(state.catalogId)refreshLive('',false,null,state.catalogId);}
+function switchTab(tab){if(!['scan','compare','basket','history','info'].includes(tab))tab='scan';stopCamera();for(const t of ['scan','compare','basket','history','info'])$(t+'Page').hidden=t!==tab;document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab));if(tab==='history')renderHistory();if(tab==='compare')renderPackageCompare();if(tab==='basket'){renderBasket();}else if(tab==='scan'){renderLive();if(deferredScanRefresh){deferredScanRefresh=false;resumeStoredScan();}}if(location.hash!=='#'+tab)history.replaceState(null,'','#'+tab);window.scrollTo({top:0,behavior:'instant'});}
 function renderHistory(){const items=readStorage(HISTORY,[]),list=$('historyList');list.replaceChildren();if(!items.length)list.append(el('p','status neutral','Здесь будут сохранённые проверки, когда вы добавите первую.'));for(const item of items){const row=el('article','history-item'),copy=el('div');copy.append(el('strong','',item.title,true));copy.append(el('small','',[dateFmt(item.date),item.fields.packLabel,item.fields.shelfPrice?money(n(item.fields.shelfPrice)):''].filter(Boolean).join(' · ')));const actions=el('div','history-actions');const open=el('button','button small','Открыть');open.onclick=()=>{$('removePhoto').click();if(lookupAbort)lookupAbort.abort();if(priceAbort)priceAbort.abort();resetLive();setFields(item.fields);state={...item.state,observations:[],observationStatus:''};if(state.identityOnly)liveStatus=state.metadataExcluded?'Карточка распознана. Проверенных цен по этой категории в Pereplata нет.':'Карточка распознана. Для актуальных цен нажмите «Сравнить цены».';renderProduct();setStatus('lookupStatus',state.lookupStatus||'Проверка из истории. Обновите цены перед покупкой.',state.lookupKind||'neutral');renderAll();switchTab('scan');saveDraft();if(state.code&&!state.identityOnly&&!state.metadataExcluded){refreshPrices(state.code);refreshLive(state.code);}else if(state.catalogId)refreshLive('',false,null,state.catalogId);};const del=el('button','button small','×');uiAttr(del,'aria-label','Удалить проверку');del.onclick=()=>{writeStorage(HISTORY,items.filter(x=>x.id!==item.id));renderHistory();};actions.append(open,del);row.append(copy,actions);list.append(row);}}
 $('startCamera').onclick=startCamera;$('stopCamera').onclick=stopCamera;
 $('takePhoto').onclick=()=>{$('cameraFile').click();};$('uploadPhoto').onclick=()=>{$('galleryFile').click();};
@@ -832,7 +834,53 @@ $('resetScan').onclick=()=>resetScanDraft();
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));window.addEventListener('hashchange',()=>switchTab(location.hash.slice(1)));document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCamera();});
 const draft=readStorage(KEY,null);if(draft&&draft.fields&&draft.state){setFields(draft.fields);state={...state,...draft.state,observations:[],observationStatus:''};renderProduct();if(state.lookupStatus)setStatus('lookupStatus',state.lookupStatus,state.lookupKind);if(state.identityOnly)liveStatus=state.metadataExcluded?'Карточка распознана. Проверенных цен по этой категории в Pereplata нет.':'Карточка распознана. Для актуальных цен нажмите «Сравнить цены».';}
 $('offerUnit').value=val('unit');renderAll();switchTab(location.hash.slice(1)||'scan');
-if(state.code&&!state.identityOnly&&!state.metadataExcluded)refreshLive(state.code);else if(state.catalogId)refreshLive('',false,null,state.catalogId);
+if(location.hash==='#compare')deferredScanRefresh=true;else resumeStoredScan();
 if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'||location.hostname==='127.0.0.1'))navigator.serviceWorker.register('./sw.js').catch(()=>{});
 
-$('appLang').addEventListener('change',()=>{CM_I18N.change($('appLang').value);renderAll();if(!$('historyPage').hidden)renderHistory();if(!$('basketPage').hidden)renderBasket();});
+$('appLang').addEventListener('change',()=>{CM_I18N.change($('appLang').value);renderAll();renderPackageCompare();if(!$('historyPage').hidden)renderHistory();if(!$('basketPage').hidden)renderBasket();});
+
+// Package calculator is entirely local and independent of scan, saved history,
+// shopping basket, price provider requests and account state.
+function packageComparison(rows){
+ const parsed=rows.map(row=>{
+  const p=n(row.price),q=n(row.quantity),m=mass(row.quantity,row.unit);
+  if(p===null||p<=0||!m||!q||(row.unit==='pc'&&!Number.isSafeInteger(q)))return null;
+  const raw=p*m.divider/m.base;
+  if(!Number.isFinite(raw)||raw<=0||raw>=1e9)return null;
+  // Display and compare the same 2-decimal normalized amount. Very tiny prices
+  // that round to zero aren't usable comparison inputs, rather than showing free goods.
+  const cents=Math.round((raw+Number.EPSILON)*100);
+  return cents>0?{kind:m.kind,label:m.label,cents}:null;
+ });
+ if(parsed.some(r=>!r))return {parsed,status:'invalid'};
+ if(parsed.some(r=>r.kind!==parsed[0].kind))return {parsed,status:'mixed'};
+ const sorted=parsed.map(r=>r.cents).sort((a,b)=>a-b),best=sorted[0];
+ return {parsed,status:'ok',best,next:sorted.find(c=>c>best)??null,winners:parsed.filter(r=>r.cents===best).length};
+}
+function packagePercent(v){return new Intl.NumberFormat(CM_I18N.numberLocale(),{maximumFractionDigits:1}).format(v);}
+function renderPackageCompare(){
+ const count=$('compareRow3').hidden?2:3,rows=[];
+ for(let i=1;i<=count;i++)rows.push({price:val('comparePrice'+i),quantity:val('compareQty'+i),unit:val('compareUnit'+i)});
+ const result=packageComparison(rows);
+ for(let i=1;i<=3;i++){
+  const row=$('compareRow'+i),value=$('compareValue'+i),badge=$('compareBadge'+i),r=result.parsed[i-1];
+  row.classList.remove('best');badge.hidden=true;uiText(value,r?money(r.cents/100)+' / '+tr(r.label):'—',true);
+  if(result.status!=='ok'||!r)continue;
+  badge.hidden=false;
+  if(r.cents===result.best){row.classList.add('best');uiText(badge,result.winners>1?'Одинаково выгодно':'Самая выгодная цена за единицу');}
+  else uiText(badge,'Дороже на '+money((r.cents-result.best)/100)+' / '+tr(r.label)+' ('+packagePercent((r.cents-result.best)/result.best*100)+'%)');
+ }
+ if(result.status==='invalid'){
+  const blank=rows.every(r=>!r.price&&!r.quantity);
+  setStatus('compareStatus',blank?'Введите цену и количество для двух вариантов.':'Заполните цену и количество каждого варианта положительными числами; штуки — целые.',blank?'neutral':'warn');
+ }else if(result.status==='mixed')setStatus('compareStatus','Сравнивайте только вес с весом, объём с объёмом или штуки со штуками.','warn');
+ else if(result.next===null)setStatus('compareStatus','Одинаковая цена за единицу.','good');
+ else setStatus('compareStatus','Дешевле на '+money((result.next-result.best)/100)+' / '+tr(result.parsed[0].label)+' ('+packagePercent((result.next-result.best)/result.next*100)+'%) относительно следующей цены.','good');
+}
+function clearPackageRow(i){$('comparePrice'+i).value='';$('compareQty'+i).value='';$('compareUnit'+i).value='g';}
+function setPackageThird(visible){$('compareRow3').hidden=!visible;$('compareAdd').hidden=visible;$('compareRemove').hidden=!visible;if(!visible)clearPackageRow(3);renderPackageCompare();}
+for(let i=1;i<=3;i++){for(const k of ['comparePrice','compareQty','compareUnit'])$(k+i).addEventListener(k==='compareUnit'?'change':'input',renderPackageCompare);}
+$('compareAdd').onclick=()=>{setPackageThird(true);$('comparePrice3').focus();};
+$('compareRemove').onclick=()=>{setPackageThird(false);$('compareAdd').focus();};
+$('compareReset').onclick=()=>{for(let i=1;i<=3;i++)clearPackageRow(i);setPackageThird(false);};
+renderPackageCompare();
