@@ -95,7 +95,9 @@ html.cm-standalone .app{padding-top:calc(var(--cm-status-top) + 14px)}
 .compare-row legend{padding:0 8px;color:var(--muted);font-size:.95rem;font-weight:700}
 .compare-fields{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .compare-fields label{min-width:0}.compare-fields label:last-child{grid-column:1/-1}
-.compare-fields input,.compare-fields select{width:100%;min-width:0;min-height:44px}
+.compare-fields input,.compare-fields select,.compare-discount input,.compare-discount select{width:100%;min-width:0;min-height:44px}
+.compare-discount{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--stroke)}
+.compare-discount label{min-width:0;font-size:.82rem}.compare-discount input,.compare-discount select{scroll-margin-bottom:100px}.compare-saving[hidden]{display:none}.compare-total strong{color:var(--text);font-size:1rem}.compare-saving strong{font-size:.9rem}
 .compare-row-result{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:12px;font-size:.82rem;color:var(--muted)}
 .compare-row-result strong{color:var(--lime);font-size:1.14rem;overflow-wrap:anywhere}
 .compare-row.best{border-color:var(--lime);background:#203a2b}

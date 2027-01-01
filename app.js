@@ -842,16 +842,24 @@ $('appLang').addEventListener('change',()=>{CM_I18N.change($('appLang').value);r
 // Package calculator is entirely local and independent of scan, saved history,
 // shopping basket, price provider requests and account state.
 function packageComparison(rows){
+ let invalidDiscount=false;
  const parsed=rows.map(row=>{
   const p=n(row.price),q=n(row.quantity),m=mass(row.quantity,row.unit);
   if(p===null||p<=0||!m||!q||(row.unit==='pc'&&!Number.isSafeInteger(q)))return null;
-  const raw=p*m.divider/m.base;
+  const kind=row.discountType||'uah', entered=String(row.discount??'').trim();
+  const d=entered?n(entered):0;
+  if(d===null||!['uah','percent','rate'].includes(kind)||kind==='percent'&&d>=100){invalidDiscount=true;return null;}
+  const gross=Math.round((p+Number.EPSILON)*100);
+  // Fixed amount is for the whole purchase; rate is per kg, litre or piece.
+  const amount=kind==='percent'?gross*d/100:kind==='rate'?d*(m.kind==='count'?m.base:m.base/1000)*100:d*100;
+  const discountCents=Math.round(amount+Number.EPSILON),totalCents=gross-discountCents;
+  if(!Number.isSafeInteger(discountCents)||discountCents<0||totalCents<=0){if(d>0)invalidDiscount=true;return null;}
+  const raw=totalCents/100*m.divider/m.base;
   if(!Number.isFinite(raw)||raw<=0||raw>=1e9)return null;
-  // Display and compare the same 2-decimal normalized amount. Very tiny prices
-  // that round to zero aren't usable comparison inputs, rather than showing free goods.
   const cents=Math.round((raw+Number.EPSILON)*100);
-  return cents>0?{kind:m.kind,label:m.label,cents}:null;
+  return cents>0?{kind:m.kind,label:m.label,cents,totalCents,discountCents}:null;
  });
+ if(invalidDiscount)return {parsed,status:'discount'};
  if(parsed.some(r=>!r))return {parsed,status:'invalid'};
  if(parsed.some(r=>r.kind!==parsed[0].kind))return {parsed,status:'mixed'};
  const sorted=parsed.map(r=>r.cents).sort((a,b)=>a-b),best=sorted[0];
@@ -860,26 +868,30 @@ function packageComparison(rows){
 function packagePercent(v){return new Intl.NumberFormat(CM_I18N.numberLocale(),{maximumFractionDigits:1}).format(v);}
 function renderPackageCompare(){
  const count=$('compareRow3').hidden?2:3,rows=[];
- for(let i=1;i<=count;i++)rows.push({price:val('comparePrice'+i),quantity:val('compareQty'+i),unit:val('compareUnit'+i)});
+ for(let i=1;i<=count;i++)rows.push({price:val('comparePrice'+i),quantity:val('compareQty'+i),unit:val('compareUnit'+i),discount:val('compareDiscount'+i),discountType:val('compareDiscountType'+i)});
  const result=packageComparison(rows);
  for(let i=1;i<=3;i++){
   const row=$('compareRow'+i),value=$('compareValue'+i),badge=$('compareBadge'+i),r=result.parsed[i-1];
   row.classList.remove('best');badge.hidden=true;uiText(value,r?money(r.cents/100)+' / '+tr(r.label):'—',true);
+  uiText($('compareTotal'+i),r?money(r.totalCents/100):'—',true);
+  $('compareSavingRow'+i).hidden=!(r&&r.discountCents>0);uiText($('compareSaving'+i),r?money(r.discountCents/100):'—',true);
   if(result.status!=='ok'||!r)continue;
   badge.hidden=false;
   if(r.cents===result.best){row.classList.add('best');uiText(badge,result.winners>1?'Одинаково выгодно':'Самая выгодная цена за единицу');}
   else uiText(badge,'Дороже на '+money((r.cents-result.best)/100)+' / '+tr(r.label)+' ('+packagePercent((r.cents-result.best)/result.best*100)+'%)');
  }
- if(result.status==='invalid'){
+ if(result.status==='discount'){
+  setStatus('compareStatus','Проверьте скидку: она не может быть отрицательной, 100% или делать итоговую цену нулевой.','warn');
+ }else if(result.status==='invalid'){
   const blank=rows.every(r=>!r.price&&!r.quantity);
   setStatus('compareStatus',blank?'Введите цену и количество для двух вариантов.':'Заполните цену и количество каждого варианта положительными числами; штуки — целые.',blank?'neutral':'warn');
  }else if(result.status==='mixed')setStatus('compareStatus','Сравнивайте только вес с весом, объём с объёмом или штуки со штуками.','warn');
  else if(result.next===null)setStatus('compareStatus','Одинаковая цена за единицу.','good');
  else setStatus('compareStatus','Дешевле на '+money((result.next-result.best)/100)+' / '+tr(result.parsed[0].label)+' ('+packagePercent((result.next-result.best)/result.next*100)+'%) относительно следующей цены.','good');
 }
-function clearPackageRow(i){$('comparePrice'+i).value='';$('compareQty'+i).value='';$('compareUnit'+i).value='g';}
+function clearPackageRow(i){$('comparePrice'+i).value='';$('compareQty'+i).value='';$('compareUnit'+i).value='g';$('compareDiscount'+i).value='';$('compareDiscountType'+i).value='uah';}
 function setPackageThird(visible){$('compareRow3').hidden=!visible;$('compareAdd').hidden=visible;$('compareRemove').hidden=!visible;if(!visible)clearPackageRow(3);renderPackageCompare();}
-for(let i=1;i<=3;i++){for(const k of ['comparePrice','compareQty','compareUnit'])$(k+i).addEventListener(k==='compareUnit'?'change':'input',renderPackageCompare);}
+for(let i=1;i<=3;i++){for(const k of ['comparePrice','compareQty','compareUnit','compareDiscount','compareDiscountType'])$(k+i).addEventListener(k==='compareUnit'||k==='compareDiscountType'?'change':'input',renderPackageCompare);}
 $('compareAdd').onclick=()=>{setPackageThird(true);$('comparePrice3').focus();};
 $('compareRemove').onclick=()=>{setPackageThird(false);$('compareAdd').focus();};
 $('compareReset').onclick=()=>{for(let i=1;i<=3;i++)clearPackageRow(i);setPackageThird(false);};

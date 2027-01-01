@@ -33,9 +33,30 @@ try{for(const [engine,type] of process.env.CM_LOCAL_CHROMIUM?[['chromium',chromi
  await set(2,'90','-2','l');assert.equal(await p.locator('.compare-row.best').count(),0);
  await set(1,'60','3','pc');await set(2,'45','2','pc');assert.match(await p.locator('#compareValue1').textContent(),/20,00/);await set(2,'45','2,5','pc');assert.equal(await p.locator('.compare-row.best').count(),0);
  await set(2,'0','2','pc');assert.equal(await p.locator('.compare-row.best').count(),0);
- await p.locator('#compareReset').click();assert.equal(await p.locator('#comparePrice1').inputValue(),'');assert.ok(await p.locator('#compareRow3').isHidden());
+ // Discounts are independent of scanner / price sources and applied to checkout total.
+ await p.locator('#compareReset').click();
+ const discount=async(i,amount,type)=>{await p.locator('#compareDiscountType'+i).selectOption(type);await p.locator('#compareDiscount'+i).fill(amount)};
+ await set(1,'3436','40','l');await set(2,'3636','40','l');
+ await discount(1,'3','rate');await discount(2,'8','rate');
+ assert.match(await p.locator('#compareTotal1').textContent(),/3[\s\u00a0]*316,00/);
+ assert.match(await p.locator('#compareValue1').textContent(),/82,90/);assert.match(await p.locator('#compareValue2').textContent(),/82,90/);
+ assert.equal(await p.locator('.compare-row.best').count(),2);assert.match(await p.locator('#compareSaving2').textContent(),/320,00/);
+ await set(1,'100','500','g');await set(2,'90','500','g');await discount(1,'25','percent');await discount(2,'5','uah');
+ assert.match(await p.locator('#compareTotal1').textContent(),/75,00/);assert.match(await p.locator('#compareValue1').textContent(),/15,00/);
+ assert.match(await p.locator('#compareTotal2').textContent(),/85,00/);assert.ok(await p.locator('#compareRow1').evaluate(e=>e.classList.contains('best')));
+ await p.locator('#appLang').selectOption('uk');assert.equal(await p.locator('#compareDiscount1').evaluate(e=>e.closest('label').firstChild.textContent),'Знижка (необов’язково)');
+ await p.locator('#appLang').selectOption('en');assert.equal(await p.locator('#compareDiscount1').evaluate(e=>e.closest('label').firstChild.textContent),'Discount (optional)');assert.match(await p.locator('#compareValue1').textContent(),/15.00.*100 g/);
+ assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),width);
+ if(width===390||width===1440)await p.screenshot({path:path.join(root,'audit-screenshots',engine+'-discount-'+width+'.png'),fullPage:true});
+ await p.locator('#appLang').selectOption('ru');for(const [amount,type] of [['-1','uah'],['100','percent'],['101','percent'],['100','uah'],['200','rate'],['abc','percent']]){
+ await discount(1,amount,type);assert.equal(await p.locator('.compare-row.best').count(),0);assert.match(await p.locator('#compareStatus').textContent(),/Проверьте скидку/);
+ }
+ await discount(1,'0','uah');assert.match(await p.locator('#compareTotal1').textContent(),/100,00/);assert.ok(await p.locator('#compareSavingRow1').isHidden());
+ await p.locator('#compareAdd').click();await set(3,'100','500','g');await discount(3,'20','percent');assert.ok(await p.locator('#compareRow3').evaluate(e=>e.classList.contains('best')));
+ await p.locator('#compareRemove').click();assert.equal(await p.locator('#compareDiscount3').inputValue(),'');assert.equal(await p.locator('#compareDiscountType3').inputValue(),'uah');
+ await p.locator('#compareReset').click();assert.equal(await p.locator('#comparePrice1').inputValue(),'');assert.equal(await p.locator('#compareDiscount2').inputValue(),'');assert.equal(await p.locator('#compareDiscountType2').inputValue(),'uah');assert.ok(await p.locator('#compareRow3').isHidden());
  await p.locator('[data-tab=scan]').click();assert.ok(await p.locator('#scanPage').isVisible());await p.locator('[data-tab=compare]').click();assert.ok(await p.locator('#comparePage').isVisible());
- assert.deepEqual(out,[]);assert.deepEqual(errors,[]);await c.close();console.log('PASS',engine,width,height,'comparison, unit normalization, third option, invalid and mixed, translations, no network, navigation');
+ assert.deepEqual(out,[]);assert.deepEqual(errors,[]);await c.close();console.log('PASS',engine,width,height,'comparison, unit normalization, third option, invalid and mixed, discounts, translations, no network, navigation');
  }
  }finally{await browser.close();}
  }
